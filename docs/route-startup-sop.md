@@ -9,6 +9,8 @@ RoboSense 驱动 → FAST-LIO 定位 → PCT → SCAN-Planner（实时避障，�
 
 `route` / `route-start` 必须运行在机器人 Orin NX 上；本项目的 conda 环境和 ROS 2 导航栈都装在这台机器上。
 
+若 NX 尚未安装 conda，请先按 [Miniforge 官方仓库](https://github.com/conda-forge/miniforge) 的说明安装 Linux aarch64 版本，并重新打开终端或 source 相应的 `conda.sh` 使 `conda` 可用；不要使用 x86_64 安装包。
+
 ```bash
 # 1. 编译导航栈（含两个 GPL 伴随仓库；需 Ubuntu 22.04 aarch64 + ROS 2 Humble）
 mkdir -p ~/tron2-navigation-workspace && cd ~/tron2-navigation-workspace
@@ -22,6 +24,7 @@ cd tron2-navigation-ros2 && ./install.sh full-nx --jobs 4 --with-tests
 cd ~
 git clone https://github.com/limxdynamics/tron2_visual_grasp.git
 cd tron2_visual_grasp
+conda --version
 conda env create -f environment.yml
 # Jetson 上如需 GPU 推理，按 README 的安装章节安装匹配 JetPack 的 PyTorch。
 
@@ -58,6 +61,7 @@ cd ~/tron2_visual_grasp
 ## 退出与排障
 
 - 先在网页「停止任务」，再在启动终端按一次 Ctrl+C；网页业务会先停导航栈再退出，不强杀。
+- 强制终止网页业务、`kill -9` 或 SSH 突然断开会跳过清理流程；不要把关闭终端当作停车，退出前先在网页停止任务并按一次 Ctrl+C。
 - 日志：`captures/route-start/<本次目录>/web.log`，导航栈日志 `captures/nav/nav-stack-*.log`。
 - 只读诊断：`./run.sh route-status`；加 `--seconds 3` 监听实时位姿/速度话题（不发布任何消息）。
 - 网页「运动许可」为红时看提示：导航栈未就绪、SCAN 未发布 `/sdk_cmd_vel`，或检测到第二个

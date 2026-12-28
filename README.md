@@ -66,7 +66,7 @@ flowchart LR
 | Host | Ubuntu 22.04 (x86_64 or Jetson) for standalone robot tasks; the D405 must be attached to that host |
 | Route pickup | Robot Orin NX (factory default `10.192.1.3`) with ROS 2 Humble, a built [tron2-navigation-ros2](https://github.com/limxdynamics/tron2-navigation-ros2), and this project's conda environment; `route` and `route-start` run on the NX |
 
-`grasp` can use a separate x86_64/Jetson host only when the D405 is attached to that host and it can reach TRON2; the hardware-free `demo` runs anywhere. `route` and `route-start` must run on the robot's Orin NX because they start the ROS 2 navigation stack locally.
+`grasp` can use a separate x86_64/Jetson host only when the D405 is attached to that host and it can reach TRON2; the hardware-free `demo` runs on any Ubuntu 22.04 host with this project's environment installed. `route` and `route-start` must run on the robot's Orin NX because they start the ROS 2 navigation stack locally.
 
 If the camera hits permission errors on first use, install Intel's udev rules for RealSense devices and replug the camera:
 
@@ -95,6 +95,8 @@ conda env create -f environment.yml
 ```
 
 `run.sh` uses and activates the `pickpicktron2` env under the current conda base (`$CONDA_EXE`, else `CONDA_BASE`, default `~/miniconda3`); set `REBOT_PYTHON=/path/to/python` to use another interpreter.
+
+Install a Linux conda distribution first if conda is not already available; on Jetson it must be the aarch64 build (for example Miniforge).
 
 On Jetson, the generic PyPI `torch` dependency pulled in by `ultralytics` is not a JetPack CUDA build. For GPU inference, or if the default wheel cannot be installed, follow [NVIDIA's PyTorch for Jetson instructions](https://docs.nvidia.com/deeplearning/frameworks/install-pytorch-jetson-platform/index.html) for your JetPack release and make sure the project environment imports that PyTorch build. CPU inference and the hardware-free `./run.sh demo` do not require CUDA.
 
@@ -153,6 +155,12 @@ Recommended first-run order:
 ```
 
 Current parameter values are in [config/default.yaml](config/default.yaml); this page describes behavior and intentionally does not duplicate tuning numbers. Historical tuning records are in [development notes](docs/development-notes.md).
+
+### Stopping and abnormal exits
+
+`Ctrl+C` raises `KeyboardInterrupt`, and the mission/calibration scripts unwind through their `finally` blocks before exiting. Robot cleanup calls `Tron2Driver.end()` with its default setting, which may try to fold the arm to the configured park joints. **The arm can therefore keep moving during shutdown; stay clear and keep the emergency stop ready.** Exceptions that pass through the same cleanup also try to park the arm; errors during cleanup are printed and may leave devices open.
+
+A hard kill (`kill -9`), an abrupt SSH disconnect/hangup, or loss of power/network can bypass cleanup entirely. The program then does not send stop or park commands; the remaining safeguards are the controller's command-stream timeout/hold behavior and the hardware emergency stop, and the arm is not guaranteed to be folded. The route launcher catches `SIGINT`/`SIGTERM` to stop the web service and navigation stack gracefully, but hard kills and broken SSH sessions have the same limitation.
 
 ### Web consoles
 
@@ -439,6 +447,8 @@ in `environment.yml`. Point `detection.yolo.model` at the model (default
 `models/tennis_0904_best.pt`); detect / segment / OBB models (`.pt`/`.onnx`/`.engine`) are
 supported. Segmentation models use the instance mask for grasp depth; box-only models use
 the box's inscribed ellipse.
+
+Ultralytics YOLO is licensed under AGPL-3.0; the `ultralytics` package and the included trained weight are not covered by this repository's Apache-2.0 license. See [License and third-party notices](#9-license-and-third-party-notices) and [NOTICE](NOTICE).
 
 Parameters are under `detection.yolo` in `config/default.yaml`:
 
@@ -742,6 +752,13 @@ Seeed Studio's [reBot-DevArm-Grasp](https://github.com/Seeed-Projects/reBot-DevA
 under the MIT License. The files covered, the copyright attribution, and the upstream
 license text are recorded in
 [THIRD_PARTY_LICENSES/reBot-DevArm-Grasp-MIT.txt](THIRD_PARTY_LICENSES/reBot-DevArm-Grasp-MIT.txt).
+
+Ball detection uses [Ultralytics YOLO](https://github.com/ultralytics/ultralytics), which is
+licensed under the GNU Affero General Public License v3.0 (AGPL-3.0); Ultralytics also offers
+separate commercial licensing. The `ultralytics` package and the included trained YOLO weight
+`models/tennis_0904_best.pt` (whose embedded metadata contains an AGPL-3.0 notice) are not
+relicensed under Apache-2.0 by this repository. See [NOTICE](NOTICE) and
+https://www.ultralytics.com/license.
 
 ## Support and contributing
 

@@ -62,6 +62,13 @@ settling before arm motion. `dry-run` and `detect` check perception only, not
 motion safety. Values were to be restored if settling or grasp reliability
 degraded.
 
+One value changed again outside those tables: a bulk configuration update on
+2026-11-26 changed `grasp_pipeline.grasp.move_duration_s` from 0.5 s to 0.3 s.
+The commit message was only "update" and recorded neither a reason nor hardware
+validation. The historical tables above therefore do not justify the current
+0.3 s value. Confirm the intended non-tracking grasp speed on hardware before
+relying on or changing it; the current YAML comment records this gap.
+
 ## Gait dead-band and short-pulse findings (2026-11-25)
 
 Field notes on the legged base found that starting a gait step takes roughly

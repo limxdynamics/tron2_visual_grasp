@@ -64,7 +64,7 @@ flowchart LR
 | 主机 | Ubuntu 22.04（x86_64 或 Jetson）用于独立机器人任务；D405 必须连接在该主机上 |
 | 巡线拾取 | 机器人 Orin NX（出厂默认 `10.192.1.3`），装 ROS 2 Humble、已编译 [tron2-navigation-ros2](https://github.com/limxdynamics/tron2-navigation-ros2)，并安装本项目 conda 环境；`route` / `route-start` 在该 NX 上运行 |
 
-`grasp` 可在连接 D405 且能访问 TRON2 的 x86_64/Jetson 主机上运行；无硬件 `demo` 可在任意开发机运行。`route` 和 `route-start` 必须运行在机器人 Orin NX 上，因为导航栈在本机启动。
+`grasp` 可在连接 D405 且能访问 TRON2 的 x86_64/Jetson 主机上运行；无硬件 `demo` 可在装好本项目环境的任意 Ubuntu 22.04 开发机上运行。`route` 和 `route-start` 必须运行在机器人 Orin NX 上，因为导航栈在本机启动。
 
 首次使用相机如遇权限问题，请安装 Intel 的 RealSense udev 规则并重新插拔相机：
 
@@ -92,6 +92,8 @@ conda env create -f environment.yml
 ```
 
 `run.sh` 默认使用当前 conda 安装目录（取自 `$CONDA_EXE`，否则 `CONDA_BASE`，默认 `~/miniconda3`）下 `envs/pickpicktron2` 的解释器并激活同一环境，也可以用 `REBOT_PYTHON=/path/to/python` 指定其他解释器。
+
+若尚未安装 conda，请先安装 Linux 版 conda 发行版；Jetson 上必须使用 aarch64 版本（例如 Miniforge）。
 
 Jetson 上，`ultralytics` 从 PyPI 拉取的通用 `torch` 不是 JetPack CUDA 版本；如需 GPU 推理或通用 wheel 无法安装，请按 [NVIDIA 的 PyTorch for Jetson 说明](https://docs.nvidia.com/deeplearning/frameworks/install-pytorch-jetson-platform/index.html) 安装与 JetPack 匹配的 PyTorch，并确保项目环境实际导入的是该版本。CPU 推理和无硬件 `./run.sh demo` 不需要 CUDA。
 
@@ -149,6 +151,12 @@ GitHub Actions 会在每次 push 和 pull request 时运行同样的检查。
 ```
 
 当前参数值见 [config/default.yaml](config/default.yaml)；本页说明行为，不重复抄录调参数值。历史调参记录见[开发记录](docs/development-notes.md)。
+
+### 停止与异常退出
+
+按 `Ctrl+C` 会抛出 `KeyboardInterrupt`，任务和标定脚本会先执行各自的 `finally` 清理再退出。机器人清理会调用 `Tron2Driver.end()` 的默认行为；在允许的情况下，它会尝试把机械臂收到配置的 park 关节。**因此退出过程中机械臂仍可能运动，人员要远离并握好急停。** 通过同一清理路径的异常也会尝试收臂；清理过程中的错误会被打印，但可能留下未关闭的设备。
+
+强制结束进程（如 `kill -9`）、SSH 突然断开/挂断或掉电/断网，可能完全绕过这些清理步骤。此时程序不会再发送停止或收臂指令；能依靠的是控制器对指令流中断的超时/保持行为以及硬件急停，不要指望机械臂已经收回 park 位。`route-start` 会捕获 `SIGINT`/`SIGTERM` 以正常停止网页和导航栈，但强杀和 SSH 断线同样不在保证范围内。
 
 ### 网页控制台
 
@@ -210,6 +218,8 @@ OpenCV 检测器（`detection.tennis`），真机仍使用 YOLO（`detection.yol
 由 [utils/yolo_utils.py](utils/yolo_utils.py) 的 `load_yolo` 加载，依赖 `ultralytics`（已加入 `environment.yml`）。
 模型路径由 `detection.yolo.model` 指定（默认 `models/tennis_0904_best.pt`），支持 detect / segment / OBB 模型
 （`.pt`/`.onnx`/`.engine`）。分割模型用实例掩膜求抓取深度，纯检测框模型用框内切椭圆。
+
+Ultralytics YOLO 的许可证为 AGPL-3.0；`ultralytics` 软件包和随仓库提供的训练权重不属于本仓库的 Apache-2.0 授权范围。见[许可证与第三方声明](#10-许可证与第三方声明)与 [NOTICE](NOTICE)。
 
 参数集中在 `config/default.yaml` 的 `detection.yolo`：
 
@@ -675,6 +685,12 @@ Apache License 2.0 许可；见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。
 [reBot-DevArm-Grasp](https://github.com/Seeed-Projects/reBot-DevArm-Grasp)（MIT）。
 涉及的文件、版权署名和上游许可全文记录在
 [THIRD_PARTY_LICENSES/reBot-DevArm-Grasp-MIT.txt](THIRD_PARTY_LICENSES/reBot-DevArm-Grasp-MIT.txt)。
+
+网球检测使用 [Ultralytics YOLO](https://github.com/ultralytics/ultralytics)，其许可证为
+GNU Affero General Public License v3.0（AGPL-3.0）；Ultralytics 也提供单独的商业许可。
+`ultralytics` 软件包和随仓库提供的训练权重 `models/tennis_0904_best.pt`（其内嵌元数据带有
+AGPL-3.0 声明）不属于本仓库的 Apache-2.0 授权范围。详见 [NOTICE](NOTICE) 与
+https://www.ultralytics.com/license。
 
 ## 支持与贡献
 

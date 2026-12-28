@@ -24,12 +24,15 @@ THIRD_PARTY_LICENSES/reBot-DevArm-Grasp-MIT.txt.
 Ultralytics YOLO
 ------------------------------------------------------------------------------
 
-Ball detection uses Ultralytics YOLO. The ultralytics package and the trained
-YOLO model weights retain their own upstream license terms and are not
-relicensed under Apache-2.0 by this repository. See the upstream project for
-the applicable terms:
+Ball detection uses Ultralytics YOLO. Ultralytics YOLO is licensed under the
+GNU Affero General Public License v3.0 (AGPL-3.0); Ultralytics also offers
+separate commercial licensing. The `ultralytics` package and the included
+trained YOLO weight `models/tennis_0904_best.pt` (whose embedded metadata
+contains an AGPL-3.0 notice) are not relicensed under Apache-2.0 by this
+repository. See:
 
-  https://github.com/ultralytics/ultralytics
+  https://www.ultralytics.com/license
+  https://github.com/ultralytics/ultralytics/blob/main/LICENSE
 
 ------------------------------------------------------------------------------
 Other dependencies

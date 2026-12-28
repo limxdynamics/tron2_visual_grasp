@@ -8,6 +8,15 @@
   <a href="./README_zh.md">简体中文</a> | <a href="./README.md">English</a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/limxdynamics/tron2_visual_grasp/actions/workflows/ci.yml"><img src="https://github.com/limxdynamics/tron2_visual_grasp/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue.svg" alt="License: Apache-2.0"></a>
+  <img src="https://img.shields.io/badge/Python-3.10-3776AB.svg?logo=python&logoColor=white" alt="Python 3.10">
+  <img src="https://img.shields.io/badge/Platform-Ubuntu%2022.04%20%7C%20Jetson-E95420.svg?logo=ubuntu&logoColor=white" alt="Ubuntu 22.04 | Jetson">
+  <img src="https://img.shields.io/badge/Robot-LimX%20TRON2-black.svg" alt="Robot: LimX TRON2">
+  <a href="https://github.com/limxdynamics/limxdynamics/blob/main/doc/wechat_qr.png"><img src="https://img.shields.io/badge/WeChat-Developer%20Community-07C160?logo=wechat&logoColor=white" alt="WeChat Community"></a>
+</p>
+
 Autonomous tennis ball pickup for the TRON2 robot. A wrist RealSense D405 finds balls with
 an Ultralytics YOLO model, the robot visual-servos up to the ball, squats, then picks and
 drops nearby balls while crouched before standing up. The route mode (`route`) follows a
@@ -33,6 +42,17 @@ flowchart LR
     I -->|No target or grasp failed| J[Retract + stand]
     J --> A
 ```
+
+> **Part of the TRON2 open-source ecosystem.** Start with the [TRON2 quick start](https://github.com/limxdynamics/limxdynamics/blob/main/doc/quickstart.md#tron2).
+
+## Related LimX Dynamics projects
+
+| Project | What it is |
+|---------|------------|
+| [tron2_env](https://github.com/limxdynamics/tron2_env) | Gym-style TRON2 runtime: WebSocket transport, motion control, multi-camera observation |
+| [tron2_openpi](https://github.com/limxdynamics/tron2_openpi) | OpenPI (π0.5) policy serving and fine-tuning for TRON2 manipulation |
+| [TRON2_YG_LAB](https://github.com/limxdynamics/TRON2_YG_LAB) | Isaac Lab RL training for TRON2A with 6-DoF arm and gripper |
+| [tron2-robot-description](https://github.com/limxdynamics/tron2-robot-description) | URDF / MJCF / USD models for TRON2A |
 
 ---
 
@@ -63,12 +83,24 @@ trusted segment and never expose this endpoint to the internet.
 ## 2. Installation
 
 ```bash
-git clone <repository-url> pickpicktron2
+git clone https://github.com/limxdynamics/tron2_visual_grasp.git pickpicktron2
 cd pickpicktron2
 conda env create -f environment.yml
 ```
 
 `run.sh` uses and activates the `pickpicktron2` env under the current conda base (`$CONDA_EXE`, else `CONDA_BASE`, default `~/miniconda3`); set `REBOT_PYTHON=/path/to/python` to use another interpreter.
+
+### Offline tests
+
+After creating the environment, run the hardware-free checks:
+
+```bash
+./run.sh shell tests/test_posture.py
+./run.sh shell tests/test_servo_frames.py
+./run.sh shell tests/test_web_bind.py
+```
+
+GitHub Actions runs the same checks on every push and pull request.
 
 ---
 
@@ -671,6 +703,7 @@ config/default.yaml      all parameters (single source of truth)
 calibration/             ArUco pose, automatic sampling and hand-eye solving
 drivers/camera/          camera driver (RealSense)
 drivers/robot/           TRON2 driver, feedback and kinematics
+drivers/sim/             hardware-free demo: kinematic TRON2, synthetic camera, optional MuJoCo view
 utils/                   YOLO, grasp geometry, transforms and configuration helpers
 grasping/                shared visual approach, crouch, wrist grasp and drop
 navigation/              navigation client, leg executor, ROS 2 subprocess, map catalog and WF/SF profiles
@@ -678,6 +711,10 @@ route/                   mission, saved routes, court scan and planning
 route/backend.py         patrol target selection and handoff to grasping
 route/motion.py          RouteMotionGate, the single chassis velocity writer during patrol
 web/                     debug and route consoles, shared previews, events, status and vision tuning
+models/                  included YOLO weights (tennis_0904_best.pt)
+tests/                   offline unit checks used by CI
+docs/                    startup SOP and documentation media
+THIRD_PARTY_LICENSES/    third-party license notices
 config/nav_maps/         route map catalog (preview + PCD/tomogram paths)
 scripts/                 entry points for each command
 run.sh                   launcher
@@ -711,3 +748,12 @@ Seeed Studio's [reBot-DevArm-Grasp](https://github.com/Seeed-Projects/reBot-DevA
 under the MIT License. The files covered, the copyright attribution, and the upstream
 license text are recorded in
 [THIRD_PARTY_LICENSES/reBot-DevArm-Grasp-MIT.txt](THIRD_PARTY_LICENSES/reBot-DevArm-Grasp-MIT.txt).
+
+## Support and contributing
+
+- **Status**: maintained by LimX Dynamics as an open-source demo, with community support on a best-effort basis (no guaranteed response time).
+- **Bugs, feature requests and questions**: [open an issue](https://github.com/limxdynamics/tron2_visual_grasp/issues); please include the commit you are on, your robot model and firmware, and the relevant log output.
+- **Security issues**: do not open a public issue; follow the [LimX Dynamics security policy](https://github.com/limxdynamics/.github/blob/main/SECURITY.md).
+- **Contributions**: see the [contributing guide](https://github.com/limxdynamics/.github/blob/main/CONTRIBUTING.md); for anything beyond a small fix, please open an issue first.
+- **Tests and CI**: the hardware-free checks listed under Installation run in GitHub Actions on every push and pull request. For motion changes, also check `./run.sh dry-run` and `./run.sh detect` on the robot.
+- **Community and partnership**: join the [WeChat developer community](https://github.com/limxdynamics/limxdynamics/blob/main/doc/wechat_qr.png) or contact [opensource@limxdynamics.com](mailto:opensource@limxdynamics.com).

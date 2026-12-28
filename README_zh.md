@@ -8,6 +8,15 @@
   <a href="./README_zh.md">简体中文</a> | <a href="./README.md">English</a>
 </p>
 
+<p align="center">
+  <a href="https://github.com/limxdynamics/tron2_visual_grasp/actions/workflows/ci.yml"><img src="https://github.com/limxdynamics/tron2_visual_grasp/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue.svg" alt="License: Apache-2.0"></a>
+  <img src="https://img.shields.io/badge/Python-3.10-3776AB.svg?logo=python&logoColor=white" alt="Python 3.10">
+  <img src="https://img.shields.io/badge/Platform-Ubuntu%2022.04%20%7C%20Jetson-E95420.svg?logo=ubuntu&logoColor=white" alt="Ubuntu 22.04 | Jetson">
+  <img src="https://img.shields.io/badge/Robot-LimX%20TRON2-black.svg" alt="Robot: LimX TRON2">
+  <a href="https://github.com/limxdynamics/limxdynamics/blob/main/doc/wechat_qr.png"><img src="https://img.shields.io/badge/WeChat-Developer%20Community-07C160?logo=wechat&logoColor=white" alt="WeChat Community"></a>
+</p>
+
 TRON2 机器人自主拾取网球：腕部 RealSense D405 用 Ultralytics YOLO 模型识别网球，
 视觉伺服走到球前，下蹲后连续抓取、投放附近网球，结束后再站起。
 巡线模式（`route`）用 LimX 开源 ROS 2 导航栈沿网页手绘路线行走，途中发现网球即暂停拾取。
@@ -31,6 +40,17 @@ flowchart LR
     I -->|无目标或抓取失败| J[收臂 + 站起]
     J --> A
 ```
+
+> **TRON2 开源生态的一部分。** 从这里开始了解 TRON2：[TRON2 快速开始](https://github.com/limxdynamics/limxdynamics/blob/main/doc/quickstart.md#tron2)。
+
+## 相关 LimX Dynamics 项目
+
+| 项目 | 简介 |
+|------|------|
+| [tron2_env](https://github.com/limxdynamics/tron2_env) | Gym 风格 TRON2 运行时：WebSocket 传输、运动控制、多相机观测 |
+| [tron2_openpi](https://github.com/limxdynamics/tron2_openpi) | TRON2 操作任务的 OpenPI（π0.5）策略服务与微调 |
+| [TRON2_YG_LAB](https://github.com/limxdynamics/TRON2_YG_LAB) | TRON2A（6 自由度机械臂与夹爪）的 Isaac Lab 强化学习训练 |
+| [tron2-robot-description](https://github.com/limxdynamics/tron2-robot-description) | TRON2A 的 URDF / MJCF / USD 模型 |
 
 ---
 
@@ -60,12 +80,24 @@ TRON2 上层接口使用明文 `ws://`，没有 TLS 或客户端认证。上述�
 ## 2. 安装
 
 ```bash
-git clone <仓库地址> pickpicktron2
+git clone https://github.com/limxdynamics/tron2_visual_grasp.git pickpicktron2
 cd pickpicktron2
 conda env create -f environment.yml
 ```
 
 `run.sh` 默认使用当前 conda 安装目录（取自 `$CONDA_EXE`，否则 `CONDA_BASE`，默认 `~/miniconda3`）下 `envs/pickpicktron2` 的解释器并激活同一环境，也可以用 `REBOT_PYTHON=/path/to/python` 指定其他解释器。
+
+### 离线测试
+
+创建环境后，可运行不依赖硬件的检查：
+
+```bash
+./run.sh shell tests/test_posture.py
+./run.sh shell tests/test_servo_frames.py
+./run.sh shell tests/test_web_bind.py
+```
+
+GitHub Actions 会在每次 push 和 pull request 时运行同样的检查。
 
 ---
 
@@ -627,6 +659,7 @@ config/default.yaml      全部参数（唯一配置来源）
 calibration/             ArUco 位姿、自动采样与手眼标定求解
 drivers/camera/          相机驱动（RealSense）
 drivers/robot/           TRON2 驱动、反馈与运动学
+drivers/sim/             无硬件仿真：运动学 TRON2、合成相机、可选 MuJoCo 3D 视图
 utils/                   YOLO 检测、抓取几何、坐标变换与配置工具
 grasping/                共用的视觉靠近、下蹲、腕部抓取与投放
 navigation/              导航客户端、路线分段、ROS 2 子进程、地图登记与 WF/SF 机型适配
@@ -634,6 +667,10 @@ route/                   巡线任务、路线文件、全场扫描与路径规�
 route/backend.py         巡线目标选择与抓取衔接
 route/motion.py          RouteMotionGate，巡线时底盘速度的唯一写入者
 web/                     抓取调试页、巡线控制台和共享的图像、状态、事件、视觉调参
+models/                  随仓库提供的 YOLO 权重（tennis_0904_best.pt）
+tests/                   离线单元测试（CI 使用）
+docs/                    启动 SOP 与文档图片
+THIRD_PARTY_LICENSES/    第三方许可声明
 config/nav_maps/         巡线地图目录（预览 + PCD/tomogram 路径）
 scripts/                 各命令的入口脚本
 run.sh                   启动器
@@ -665,3 +702,12 @@ Apache License 2.0 许可；见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)。
 [reBot-DevArm-Grasp](https://github.com/Seeed-Projects/reBot-DevArm-Grasp)（MIT）。
 涉及的文件、版权署名和上游许可全文记录在
 [THIRD_PARTY_LICENSES/reBot-DevArm-Grasp-MIT.txt](THIRD_PARTY_LICENSES/reBot-DevArm-Grasp-MIT.txt)。
+
+## 支持与贡献
+
+- **状态**：由 LimX Dynamics 作为开源示例维护，社区支持按尽力而为原则提供，不保证响应时间。
+- **问题、需求与咨询**：请在[本仓库提交 issue](https://github.com/limxdynamics/tron2_visual_grasp/issues)，并附上当前 commit、机器人型号和固件以及相关日志。
+- **安全问题**：请勿公开提交 issue，按 [LimX Dynamics 安全政策](https://github.com/limxdynamics/.github/blob/main/SECURITY.md) 报告。
+- **贡献**：见[贡献指南](https://github.com/limxdynamics/.github/blob/main/CONTRIBUTING.md)；超出小修复的改动请先创建 issue 讨论。
+- **测试与 CI**：安装章节中的离线测试会在每次 push 和 pull request 时由 GitHub Actions 运行；涉及运动的修改还应在真机上检查 `./run.sh dry-run` 与 `./run.sh detect`。
+- **社区与商务合作**：加入[微信开发者社区](https://github.com/limxdynamics/limxdynamics/blob/main/doc/wechat_qr.png) 或联系 [opensource@limxdynamics.com](mailto:opensource@limxdynamics.com)。

@@ -25,7 +25,7 @@ TRON2 机器人自主拾取网球：腕部 RealSense D405 用 Ultralytics YOLO �
 
 <p align="center">
   <img src="docs/media/demo.gif" alt="仿真演示录屏：TRON2 连续拾取多个网球" width="800">
-  <br><sub>无硬件仿真：在本分支用 <code>./run.sh demo</code> 运行同一任务流程。</sub>
+  <br><sub>无硬件仿真：用 <code>./run.sh demo</code> 运行同一任务流程。</sub>
 </p>
 
 ```mermaid
@@ -61,14 +61,20 @@ flowchart LR
 | 机器人 | TRON2（WebSocket 上层接口，出厂默认 `10.192.1.2:5000`；可在 `robot.tron2.robot_ip` / `port` 覆盖） |
 | 夹爪 | AgxGripper |
 | 相机 | Intel RealSense D405（腕部，USB 3.0） |
-| 主机 | Ubuntu 22.04（x86_64 或 Jetson） |
-| 仅巡线拾取需要 | 机器人 Orin NX（出厂默认 `10.192.1.3`），装 ROS 2 Humble 并已编译 [tron2-navigation-ros2](https://github.com/limxdynamics/tron2-navigation-ros2) |
+| 主机 | Ubuntu 22.04（x86_64 或 Jetson）用于独立机器人任务；D405 必须连接在该主机上 |
+| 巡线拾取 | 机器人 Orin NX（出厂默认 `10.192.1.3`），装 ROS 2 Humble、已编译 [tron2-navigation-ros2](https://github.com/limxdynamics/tron2-navigation-ros2)，并安装本项目 conda 环境；`route` / `route-start` 在该 NX 上运行 |
 
-首次使用相机如遇权限问题：
+`grasp` 可在连接 D405 且能访问 TRON2 的 x86_64/Jetson 主机上运行；无硬件 `demo` 可在任意开发机运行。`route` 和 `route-start` 必须运行在机器人 Orin NX 上，因为导航栈在本机启动。
+
+首次使用相机如遇权限问题，请安装 Intel 的 RealSense udev 规则并重新插拔相机：
 
 ```bash
-sudo chmod a+rw /dev/bus/usb/*/*
+sudo curl -fsSL -o /etc/udev/rules.d/99-realsense-libusb.rules \
+  https://raw.githubusercontent.com/IntelRealSense/librealsense/v2.58.4/config/99-realsense-libusb.rules
+sudo udevadm control --reload-rules && sudo udevadm trigger
 ```
+
+不要对 `/dev/bus/usb` 使用一刀切的 `chmod`；它会放开所有 USB 设备，而且重新插拔后会失效。
 
 TRON2 上层接口使用明文 `ws://`，没有 TLS 或客户端认证。上述地址是 LimX 官方
 公开文档中的出厂默认值，不是内部网络秘密；请按实际网络覆盖
@@ -80,12 +86,14 @@ TRON2 上层接口使用明文 `ws://`，没有 TLS 或客户端认证。上述�
 ## 2. 安装
 
 ```bash
-git clone https://github.com/limxdynamics/tron2_visual_grasp.git pickpicktron2
-cd pickpicktron2
+git clone https://github.com/limxdynamics/tron2_visual_grasp.git
+cd tron2_visual_grasp
 conda env create -f environment.yml
 ```
 
 `run.sh` 默认使用当前 conda 安装目录（取自 `$CONDA_EXE`，否则 `CONDA_BASE`，默认 `~/miniconda3`）下 `envs/pickpicktron2` 的解释器并激活同一环境，也可以用 `REBOT_PYTHON=/path/to/python` 指定其他解释器。
+
+Jetson 上，`ultralytics` 从 PyPI 拉取的通用 `torch` 不是 JetPack CUDA 版本；如需 GPU 推理或通用 wheel 无法安装，请按 [NVIDIA 的 PyTorch for Jetson 说明](https://docs.nvidia.com/deeplearning/frameworks/install-pytorch-jetson-platform/index.html) 安装与 JetPack 匹配的 PyTorch，并确保项目环境实际导入的是该版本。CPU 推理和无硬件 `./run.sh demo` 不需要 CUDA。
 
 ### 离线测试
 
@@ -104,6 +112,8 @@ GitHub Actions 会在每次 push 和 pull request 时运行同样的检查。
 ## 3. 快速开始
 
 所有功能通过 `./run.sh <命令>` 启动，不要直接运行 `python scripts/...`。
+
+**没有硬件？先运行仿真 demo。** `./run.sh demo` 用模拟 TRON2 和腕部相机运行同一套拾取流程（CPU OpenCV 检测器），启动后打开 `http://localhost:8888/`；加 `--cycles 1 --web-port 0` 可只跑一轮且不开网页。见下文「无硬件仿真 Demo」。
 
 > **升级或换机后先核对 ServoP 协议。** [默认配置](config/default.yaml) 面向新版普通臂。
 > 旧版和过渡版必须先改 `robot.tron2.servo_pose_protocol`。协议选错时，连启动保姿的第一帧都可能被解释成移动目标。
@@ -125,6 +135,20 @@ GitHub Actions 会在每次 push 和 pull request 时运行同样的检查。
 | `route-start` | 一键预检并启动网页服务，由网页按地图启动导航栈；运动仍需网页确认 |
 | `nav-map list\|add\|check` | 管理 `config/nav_maps/` 下的巡线地图目录 |
 | `shell <脚本>` | 用项目环境运行任意脚本 |
+
+推荐的首次上手顺序：
+
+```bash
+./run.sh demo          # 1. 无硬件仿真
+./run.sh pose          # 2. 确认能连上机器人
+./run.sh detect        # 3. 确认网球能被稳定识别
+./run.sh calib         # 4. 手眼标定（首次必做）
+./run.sh dry-run       # 5. 确认抓取点合理
+./run.sh grasp         # 6. 实际抓取
+./run.sh route-start   # 7. 巡线拾取（见第 7 节）
+```
+
+当前参数值见 [config/default.yaml](config/default.yaml)；本页说明行为，不重复抄录调参数值。历史调参记录见[开发记录](docs/development-notes.md)。
 
 ### 网页控制台
 
@@ -176,18 +200,7 @@ OpenCV 检测器（`detection.tennis`），真机仍使用 YOLO（`detection.yol
 
 `mixed` 需要准确的 `prepare_ee_pose`。旧配置未指定新字段时保留 `apply_prepare_offset` 的兼容行为
 （`true` 为 `prepare`，`false` 为旧版原样透传）；迁移时移除旧字段，不能同时配置两者。
-`robot.tron2.max_cartesian_velocity` 限制阻塞插值和跟踪目标的线速度，默认 1.0 m/s；动作完成仍按实测反馈判定。
-
-推荐的首次上手顺序：
-
-```bash
-./run.sh pose          # 1. 确认能连上机器人
-./run.sh detect        # 2. 确认网球能被稳定识别
-./run.sh calib         # 3. 手眼标定（首次必做）
-./run.sh dry-run       # 4. 确认抓取点合理
-./run.sh grasp         # 5. 实际抓取
-./run.sh route-start   # 6. 巡线拾取（见第 7 节）
-```
+`robot.tron2.max_cartesian_velocity` 限制阻塞插值和跟踪目标的线速度；动作完成仍按实测反馈判定。
 
 ---
 
@@ -217,11 +230,11 @@ ROI 在 `max_det` 截断前过滤整个候选，不裁图、不改变检测与�
 
 **现场调参**：抓取调试页（`http://127.0.0.1:8888`）和巡线控制台（`http://127.0.0.1:8899`）的 `/vision` 页面可以实时调节相机曝光和白平衡。如果显式开放了局域网访问，改用主机 IP。调节只对当前进程有效，确认合适后把数值写回配置文件。
 
-`camera.auto_exposure_setpoint: 800` 保留 D405 自动曝光，将目标亮度从现场读取的
-1000 降低，不代表严格的曝光补偿档位。要求 RealSense 高级模式已启用，且彩色与深度
-共用传感器；不支持时明确报错，手动曝光时忽略此项。安全停止并重启相机业务后生效；
-恢复原目标请设为 1000，省略或设为 `null` 只是不修改设备当前值。
-恢复运动任务前，用 `./run.sh detect` 检查亮处、暗处的球以及深度效果。
+`camera.auto_exposure_setpoint` 可选地设置 D405 自动曝光的目标亮度；当前值和实测
+说明见 [config/default.yaml](config/default.yaml)。它要求 RealSense 高级模式已启用，
+且彩色与深度共用传感器；不支持时明确报错，手动曝光时忽略此项。安全停止并重启相机
+业务后生效；设为 `null` 只是不修改设备当前值。恢复运动任务前，用 `./run.sh detect`
+检查亮处、暗处的球以及深度效果。
 
 **光照变化时漏检**：先用 `./run.sh detect` 同时检查亮处、暗处的球以及无球背景，再恢复运动任务。
 降低 `conf_threshold` 可找回低置信度的球，但会增加误识别；过曝发白或白平衡导致的偏色，
@@ -259,13 +272,13 @@ ROI 在 `max_det` 截断前过滤整个候选，不裁图、不改变检测与�
 | `drop_random_side` | 旧随机 J1 正负号模式，默认 `false`，仅关闭交替时生效。两项均为 `false` 或不配置则保留原符号。 |
 | `repeat` | 抓完后回到观察状态继续 |
 | `crouched_pick.enabled` | 一次下蹲连续抓取、投放附近目标，不限制数量；设为 `false` 或不配置则只尝试一次，但仍在站起前投放 |
-| `crouched_pick.next_target_timeout_s` | 回观察位后寻找下一颗球的时间窗口，默认 1.0 秒，必须为有限正数 |
+| `crouched_pick.next_target_timeout_s` | 回观察位后寻找下一颗球的时间窗口；必须为有限正数（当前值见 `config/default.yaml`） |
 | `web_port` / `web_host` / `web_record` | 调试网页端口（0 关闭）、监听地址（默认 `127.0.0.1`；`0.0.0.0` 为显式开放且无认证的局域网访问）和运行录像（默认关闭，开启 `web_record.enabled` 后保存到 `captures/runs/`） |
 
 抓取位姿参数在 `grasp_pipeline.grasp`（预抓取偏移、插入深度、最低高度、夹爪朝向等）。
 
-`grasp_pipeline.grasp.min_base_x_m: 0.45` 限制机械臂基座坐标系的前向距离：
-球的位置或加入插入/类别偏移后的最终抓取 TCP 的 **X < 0.45 m** 时拒绝抓取，
+`grasp_pipeline.grasp.min_base_x_m` 限制机械臂基座坐标系的前向距离：
+球的位置或加入插入/类别偏移后的最终抓取 TCP 的**基座 X 小于配置值**时拒绝抓取，
 等于阈值允许；不使用相机深度、三维距离，也不会把不安全位置强行改成边界位置。
 选球时过滤过近候选，仍可选择其他安全候选；没有可选目标而存在安全拒绝时立即结束本次尝试，
 不会一直蹲着等待检测超时。巡线锁定目标不会改抓其他球。
@@ -288,63 +301,47 @@ ROI 在 `max_det` 截断前过滤整个候选，不裁图、不改变检测与�
 如需恢复机械臂边识别边跟踪，可显式设为 `true`。配置在启动时加载，已运行的任务需安全停止后重启；
 不会自动热更新。
 
-`grasp` 和 `route` 共用随机投放逻辑；每次独立随机，允许连续选到同一侧。
-`drop_joints: null` 仍跳过投放位移动。启用随机投放前，请确认左右两侧均无障碍物，包括蹲姿下机械臂扫过的低处空间。
+`grasp` 和 `route` 默认左右交替投放：首次按配置的 `drop_joints` 符号投放，
+每次完成投放后下一次翻转 J1；旧的 `drop_random_side` 仅在关闭交替时显式启用。
+`drop_joints: null` 仍跳过投放位移动。启用任一模式前，请确认左右两侧均无障碍物，
+包括蹲姿下机械臂扫过的低处空间。
 
 常用参数：`--display`（本地预览窗口）、`--web-port <端口>`（`0` 关闭网页）、`--grasp-timeout <秒>`、`--config <路径>`。
 
 ### 精确靠近与后退调整
 
-`grasp` 和 `route` 拾取共用 `mission.approach.control`。
-默认配置 `mission.grasp_target_lock_enabled: false`：`grasp`（含 `dry-run`）在站立观察和靠近时，
-每帧按 `mission.target_priority` 重选球。当前 `centered` 选最靠近画面中线的球，多球时允许换目标。
-设为 `true`（或使用未写此键的旧配置）恢复画面锁球：仅首次按优先级选球，之后按上次位置匹配；
-`mission.target_lock_step_ratio` 限制相邻匹配的最大中心位移（默认画面宽度的 15%）。此开关不影响 `route`。
-下蹲换观察姿态后重新选取可抓的球。启用原路线走廊拾取时仍使用地图坐标锁定。
-默认关闭 2D 靠近的提前减速：到位带前请求 `max_forward_mps`，进入到位带即发前进速度 0。
-起步加速度限制、转向和后退纠偏不变。将 `forward_slowdown_enabled` 设为 `true` 可恢复按距离调速；
-未写此键的旧配置保留原行为。安全停止并重启任务后生效。
-默认启用 `strict_arrival: true`，必须连续 `arrive_frames` 帧看到目标且对齐才下蹲：
+`grasp` 和巡线拾取共用 `mission.approach.control`。设置 `stop_bottom_ratio` 时启用
+2D 靠近，对齐检测框底边，不依赖深度。`bottom_far_tolerance_ratio` /
+`bottom_near_tolerance_ratio` 定义 `stop_bottom_ratio` 两侧的到位带；未设置或为
+`null` 的一侧沿用 `bottom_tolerance_ratio`。比例越小表示越远；这些是画面高度比例，
+不是实际距离。`arrive_frames` 决定到位所需的连续对齐帧数。
 
-- 2D 模式对齐**球检测框底边**，不是球心。例如停车线 `stop_bottom_ratio: 0.78`，
-  远侧 `bottom_far_tolerance_ratio: 0.04`，近侧 `bottom_near_tolerance_ratio: 0.00`：
-  底边落在画面高度的 0.74–0.78 内（含边界）且横向对准才到位，比例越小表示越远。
-  两侧都可设为 0；某侧省略或为 null 时沿用 `bottom_tolerance_ratio`，兼容旧的对称配置。
-  停车线受 `edge_margin_px` 限制，到位判定、预测刹车及预览共用相应侧的容差。
-  这些是图像高度比例，不是实际距离；近侧容差为 0 表示越线不算到位，不保证没有惯性超调或检测误差。
-- 首次入带立即停止前后移动，转向仍可对准。此后须连续 `stop_line_restart_frames` 帧（默认 3）
-  在停车带同一侧外才重新前进或后退；两帧之间直接跨过整个停车带也先停再确认。
-  回带、换侧、缺帧或丢球会打断出带计数；等待期间的带外帧不算到位。
-  设为 `1` 或省略可恢复立即纠偏。仅用于严格 2D 靠近，不延迟安全停车。
-- 太远前进，太近后退；退速不超过 `max_reverse_mps: 0.18` 米/秒及 `max_forward_mps`，
-  保留底盘死区补偿。2D 模式下 `creep_forward_mps: 0` 禁止前后移动。
-- 丢球或相机缺帧会清零连续确认，不再把丢球当作到位，也不会盲目倒车。
-  深度模式（`stop_bottom_ratio: null`）使用距离容差，同样严格确认并限制退速。
-- 巡线的目标锁定、丢失停止、走廊边界及运动授权保护保持不变；后退不会绕过保护。
-  一次下蹲连续捡球期间仍不移动底盘。
+进入到位带后立即停止前进/后退，转向仍可对准。启用 `strict_arrival` 时，越线后
+须在同一侧带外连续看到 `stop_line_restart_frames` 帧才重新前进或后退；直接跨过
+整个带也会先停车确认。丢球、缺帧或回到带内会清零计数，带外等待不算到位。
+深度模式（`stop_bottom_ratio: null`）使用 `target_distance_m` /
+`distance_tolerance_m`，沿用相同确认逻辑。
 
-设为 `strict_arrival: false`（省略时也默认关闭）恢复旧的 2D 单向停止及近距离丢球到位逻辑。
-其他速度、停车线和 5 秒靠近超时保持当前调参，未照搬 merge 的其他参数。
-修改后需安全停止并重启任务。**倒车前确认后方无障碍并准备急停；腕部相机不提供后方避障。**
+- `forward_slowdown_enabled` 选择 2D 前进控制方式：关闭时，到位带前请求
+  `max_forward_mps`，入带即发零速度；开启时使用下方的 PD/斜坡。后退纠偏在两种
+  模式下都有效。
+- `forward_kp` 非 null 时，2D 速度控制为 PD：`forward_kp`、`forward_kd`、
+  `forward_kd_filter_s`；设为 `null` 时使用 `slow_zone_ratio` 斜坡。输出下限为
+  `min_forward_mps`，上限为 `max_forward_mps` / `max_reverse_mps`；微分项可以
+  刹车但不能让底盘反向。转向仍为 `yaw_gain` 比例控制。
+- `strict_arrival` 还使用转向迟滞（`yaw_start_tolerance`）、短暂缺帧滑行
+  （`coast_frames`）和加速度限制（`max_accel_mps2`、`max_yaw_accel_rps2`）。
+  `deadzone_mps` / `yaw_deadzone_rps` 非零时会把小修正抬高到死区之上。
+- 连续看不到目标超过 `lost_timeout_s` 会提前放弃靠近（0 关闭）；总靠近超时为
+  `mission.approach.timeout_s`。巡线锁定、丢失停止、走廊边界和运动授权在后退
+  纠偏期间仍然有效；一次下蹲连续捡球期间底盘不移动。
 
-**避免短脉冲指令（2026-11-25 小指令晃腿分析）**：足式步态起步约需 1–1.5 s，频繁开关/反向的短指令只会让腿原地踏步。
-因此默认去掉上层最小速度钳位（`deadzone_mps`、`yaw_deadzone_rps` 置 0，`min_forward_mps` 降为 0.1，
-小指令由控制器 cmd_calib 推出策略死区），并在严格模式下增加：
-
-- `yaw_start_tolerance`：转向迟滞，误差超过该值才开始转、回到 `center_tolerance` 内才停；已到停车线时仍按 `center_tolerance` 修正。
-- `coast_frames`：非锁定目标短暂丢失或缺帧时沿用上一指令的帧数，超过后停车；巡线锁定目标丢失仍立即停车。
-- `max_accel_mps2` / `max_yaw_accel_rps2`：速度命令加速上限；减速、停车和换向归零立即执行。
-- 以下斜坡和 PD 参数用于 2D 后退纠偏；只有开启 `forward_slowdown_enabled` 时才用于前进。
-  `slow_zone_ratio`（关闭 PD 时）：远处按 `max_forward_mps` 全速，只在到位带边缘前这段画面高度比例内线性降到 `min_forward_mps`，
-  以低速进入到位带；`null` 恢复旧的按整幅画面线性降速（远处也慢，容易超过 5 秒靠近超时）。
-- `forward_kp` / `forward_kd` / `forward_kd_filter_s`（2D 模式）：前进速度改为 PD，
-  `v = kp·e + kd·de/dt`，`e` 为检测框底边到到位带边缘的画面高度比例（偏远为正），`de/dt` 逐帧测量并按
-  `forward_kd_filter_s` 低通滤波（靠近时为负，起刹车作用）。到位带外速度不低于 `min_forward_mps`，
-  上限为 `max_forward_mps` / `max_reverse_mps`，D 项只能刹到下限而不会反向；`forward_kp: null` 恢复 `slow_zone_ratio` 斜坡。
-  转向仍为 `yaw_gain` 比例控制。日志中的 `gap_rate` 即滤波后的 `de/dt`，可据此调 kd。
-- `lost_timeout_s`：自由目标靠近期间连续看不到目标（或相机无有效帧）达到该时长即放弃靠近并返回，避免转向或路过误入视觉模式后原地等待 `timeout_s`；`0` 关闭。
-
-均为 0 时恢复旧行为。使用时需在急停就绪下观察是否仍原地晃腿、是否冲过停车线。
+`mission.approach` 下各键的当前数值和实测调参说明在
+[config/default.yaml](config/default.yaml) 的注释中。配置只在启动时加载；修改后须
+安全停止并重启任务。足式底盘对频繁开关/反向的短指令可能原地踏步；请同时调整
+死区、迟滞和加速度限制，不要照搬其他机器人的旧值。**倒车前确认后方无障碍并准备
+急停；腕部相机不提供后方避障。** `dry-run` 和 `detect` 只检查感知，不能验证停车
+或姿态安全。
 
 ### WF / SF 自动选择下蹲方式
 
@@ -354,8 +351,8 @@ TRON2 连接读取 `accid`，不启动 ROS 2。若配置了 `robot.tron2.accid` 
 
 | 机型 | 下蹲和观察 | 收臂后起身 |
 |---|---|---|
-| WF 轮足 | `request_wf_stand_kneel` 发 `kneel`，等待 6 s → 复位俯仰，等待 1 s → 低头 0.49 rad，等待 3 s → 机械臂移至观察位 | 发 `stand` 并等待 2 s；不发送高度步进指令 |
-| SF 平足 | 机械臂移至观察位的同时发送 `request_base_height` 向下步进，默认 20 步、每步 0.10 s，再低头 0.5 rad | 按实际完成的步数向上恢复，每步 0.10 s |
+| WF 轮足 | 发 `request_wf_stand_kneel` 的 `kneel`；跪下/复位俯仰/低头等待及 `body_pitch_rad` 由 `mission.posture.wf` 配置；然后把机械臂移至观察位 | 发 `stand` 并等待 `mission.posture.wf.stand_dwell_s`；不发送高度步进 |
+| SF 平足 | 机械臂移至观察位的同时用 `request_base_height` 下蹲；步数、每步等待和 `body_pitch_rad` 由 `mission.posture` 配置 | 按实际完成步数向上恢复，每步等待 `mission.posture.stand_dwell_s` |
 
 WF 站跪回包须与请求 GUID 匹配且 `result` 为 `success`。这只表示控制器接受了请求，不表示已经到位。
 `robot.tron2.posture_timeout_s` 控制回包超时；`mission.posture.wf` 控制上述稳定等待和俯仰角。
@@ -367,11 +364,11 @@ WF 站跪回包须与请求 GUID 匹配且 `result` 为 `success`。这只表示
 
 ### 一次下蹲连续捡球
 
-原地拾取流程：**靠近一次 → 下蹲一次 → 观察 → 抓取 → 收臂 → 随机左右投放 → 收臂 → 回观察位找下一颗**。
+原地拾取流程：**靠近一次 → 下蹲一次 → 观察 → 抓取 → 收臂 → 左右交替投放 → 收臂 → 回观察位找下一颗**。
 连续捡球期间底盘不移动，每次重新使用腕部图像和当前机械臂位姿求解。结束后先确认收臂，再恢复俯仰、站起。
 
 - SF 默认下蹲完成即发低头指令；指令返回且机械臂到达观察位后，立即用腕部相机识球，有有效抓取点就捡，不等满超时。
-  如现场需要留出稳定时间，可调 `mission.posture.pitch_delay_s`（低头前）和 `pitch_dwell_s`（低头后），两者默认均为 0 秒。
+  如现场需要留出稳定时间，可调 `mission.posture.pitch_delay_s`（低头前）和 `pitch_dwell_s`（低头后），当前值见 [config/default.yaml](config/default.yaml)。
 - 第一次找球使用 `mission.grasp_timeout_s`（`grasp` 可用 `--grasp-timeout` 覆盖），
   后续使用 `crouched_pick.next_target_timeout_s`。这个时间只限制检测窗口，后续抓取跟踪和运动仍使用各自超时。
 - 窗口内没有有效目标、一次抓取失败或收到停止请求，即结束本轮连续拾取。
@@ -389,48 +386,24 @@ WF 站跪回包须与请求 GUID 匹配且 `result` 为 `success`。这只表示
 
 ### Cycle 提速
 
-[config/default.yaml](config/default.yaml) 的早期整轮提速将运动速度调整为原来的约 1.5 倍，动作等待缩短到约 2/3（向上取整到毫秒）。
-下表保留该次调整记录；机械臂当前值以下方最新的单独提速表为准。
-`grasp` 和 `route` 的拾取阶段共用这些参数，巡线行走速度不变。
+整轮速度由 `config/default.yaml` 控制，本 README 不再抄录当前数值。主要配置组：
 
-| 阶段 / 配置 | 早期调整前 → 调整后 |
-|-------------|---------------|
-| 观察、收臂、投放、回观察位：`robot.tron2.joint_speed_rad_s` | 1.2 → 1.8 rad/s |
-| 底盘靠近：`mission.approach.control.min_forward_mps` / `max_forward_mps` | 0.15 / 0.6 → 0.225 / 0.9 m/s |
-| 底盘转向：`mission.approach.control.max_yaw_rps` | 0.7 → 1.05 rad/s |
-| 靠近增益：`mission.approach.control.forward_gain` / `yaw_gain` | 0.4 / 2.4 → 0.6 / 3.6 |
-| 深度模式慢行：`mission.approach.control.creep_forward_mps` | 0.3 → 0.45 m/s（2D 模式仅作为开关） |
-| 下蹲 / 起身每步等待：`mission.posture.squat_dwell_s` / `stand_dwell_s` | 均为 0.15 → 0.10 s |
-| 身体俯仰等待：`mission.posture.pitch_dwell_s` | 1.0 → 0.667 s |
-| 抓取跟踪：`grasp_pipeline.grasp.tracking.max_speed_m_s` / `max_rot_speed_rad_s` | 0.25 / 1.5 → 0.375 m/s / 2.25 rad/s |
-| 非跟踪抓取：`grasp_pipeline.grasp.move_duration_s` | 1.0 → 0.667 s |
-| 跟踪末段动作：`grasp_pipeline.grasp.tracking.final_duration_s` | 0.3 → 0.2 s |
-| 夹爪开合等待：`robot.gripper.tron2.settle_s` | 0.5 → 0.334 s |
-| 周期间隔：`mission.cycle_delay_s` | 0.5 → 0.334 s |
-| 相机切换等待：`mission.camera_switch_delay_s` | 1.0 → 0.667 s（共用腕部相机时不执行） |
+- `mission.approach.control`：底盘前进/转向上限、增益、到位带、迟滞、加速度限制和靠近超时。
+- `mission.posture` / `mission.posture.wf`：SF/WF 下蹲、俯仰和稳定等待。
+- `robot.tron2.joint_speed_rad_s` / `robot.tron2.speed_percent`：观察、收臂、投放等关节动作。
+- `grasp_pipeline.grasp.move_duration_s` / `grasp_pipeline.grasp.tracking`：非跟踪笛卡尔动作时长和腕部跟踪限制。
+- `robot.gripper.tron2.settle_s`、`mission.camera_switch_delay_s`、`mission.cycle_delay_s`：夹爪、相机切换和周期间隔等待。
+- `navigation.ros2.profiles`：巡线行走限速，与拾取分开。
 
-最新调整**仅提高机械臂速度**，在本次修改前的配置基础上提高指令速度 30%。
-动作时长除以 1.3，并向上取整到毫秒（约缩短 23%，不是缩短 30%）。
-本次不改变底盘运动、身体姿态和任何等待时间。
-
-| 机械臂配置 | 本次修改前 → 当前值 |
-|------------|--------------------|
-| `robot.tron2.joint_speed_rad_s` | 2.3 → 2.99 rad/s |
-| `grasp_pipeline.grasp.tracking.max_speed_m_s` | 0.375 → 0.4875 m/s |
-| `grasp_pipeline.grasp.tracking.max_rot_speed_rad_s` | 2.25 → 2.925 rad/s |
-| `grasp_pipeline.grasp.move_duration_s` | 0.667 → 0.514 s |
-| `grasp_pipeline.grasp.tracking.final_duration_s` | 0.2 → 0.154 s |
-
-`robot.tron2.speed_percent` 保持 100。检测 / 到达确认帧数、相机预热、硬件死区、超时、下蹲步数、姿态、关节限位和抓取最低高度均不变。
-机器人级别的机械臂和夹爪参数也会影响使用同一配置的其他命令。
-
-这是指令速度和等待参数的调整，不代表实测整轮吞吐量提升，也不代表已验证的硬件速度上限。缩短姿态 / 夹爪等待不会让这些执行器本身运动更快，当前接口也没有可靠的到位反馈。
-新参数需在空旷区域、急停就绪的条件下验证，尤其确认夹爪闭合后再收臂、身体稳定后再移动机械臂。
-`dry-run` 和 `detect` 只能检查感知，不能验证运动安全；若稳定性或抓取成功率下降，请恢复表中的原值。
+各键旁的 YAML 注释记录了实测历史和调参方向。每次只改一组，停止/重开任务后在空旷
+区域、急停就绪条件下验证。指令速度不等于实测整轮吞吐量，也不等于已验证的硬件上限。
+早期调参表保存在 [开发记录](docs/development-notes.md) 中，仅作历史参考，可能和当前配置不同。
 
 ---
 
 ## 7. 网页手绘巡线拾取（`route`）
+
+`route` 和 `route-start` 必须运行在机器人 Orin NX 上；导航栈与本项目的 conda 环境都装在这台 NX 上，程序在本机启动导航栈。控制台默认只监听本机，远程访问见上文「网页控制台」。
 
 现场操作请按 [标准启动 SOP](docs/route-startup-sop.md) 执行：
 包含首次部署、日常启动检查、网页操作、正常退出及常见故障处理。
@@ -500,8 +473,8 @@ PCT 全局规划 → SCAN-Planner 局部规划（实时避障）。用其 `./ins
    靠近将越界时先发零速并结束靠近，真实中心已越界或定位失效时故障停车。
    回线仍保留原 route_id、方向、线段，不重新从 A 开始。
 
-页面蓝色带是允许的中心走廊（总宽 2 m），绿色仍是名义预计搜索覆盖，两者不同。
-默认 `stop_margin_m: 0.10`、`prediction_s: 0.75` 用于提前拦截软件命令；
+页面蓝色带是允许的中心走廊（宽度由 `navigation.route_pickup.half_width_m` 决定），绿色仍是名义预计搜索覆盖，两者不同。
+`stop_margin_m` / `prediction_s` 用于提前拦截软件命令，当前值见 `config/default.yaml`；
 **这不是物理防越界保证**，实际定位误差、底盘制动惯性及控制延迟必须现场验证，必要时缩小半宽/速度。
 `arm_base_in_body` 明确表示手眼“机械臂基座”到导航“机身坐标”的安装变换，当前保持原工程的同基座约定；
 若实际安装不同，必须填入测量值，不可把机械臂坐标直接当 map 坐标。
@@ -520,7 +493,7 @@ PCT 全局规划 → SCAN-Planner 局部规划（实时避障）。用其 `./ins
 **推荐日常使用一键入口**：
 
 ```bash
-cd pickpicktron2
+cd tron2_visual_grasp
 ./run.sh route-start
 ```
 
@@ -554,7 +527,7 @@ cd pickpicktron2
 再打开 `http://127.0.0.1:8899`；也可显式执行 `./run.sh route-start --web-host 0.0.0.0`，
 在可信局域网内打开 `http://<主机IP>:8899`（无认证/TLS，禁止暴露到公网）：
 打开页面自动尝试取得控制权 → 选择地图，用「设置初始位姿」设定位姿 → 点「使用此图定位」并等待匹配成功 →
-开启绘线逐点点击 → 确认路线（速度默认 0.3 m/s）→ 启动实车捡球。
+开启绘线逐点点击 → 确认路线 → 启动实车捡球。
 页面左侧是全屏地图（左上角绘制工具：路线 / 拾取区 / 禁区 / 撤销 / 清空，右下角为腕部相机画中画），
 右侧「任务」页按 1 定位 → 2 规划路线 → 3 执行 引导，顶部「下一步」提示当前该做什么；
 「参数」页是运行参数热修改，「日志」页是任务事件和原始诊断。底部固定操作栏：Dry-run / 启动 / 暂停 / 继续 / 停止。
@@ -623,12 +596,12 @@ cd pickpicktron2
   桥接用系统 Python 和 `ROS_DOMAIN_ID`。
 - `pose_timeout_s` / `pose_stamp_age_limit_s` / `cmd_timeout_s`：位姿新鲜度、位姿时间戳年龄和 SCAN 速度超时。
 - `localization_timeout_s` / `stack_startup_timeout_s` / `stack_stop_timeout_s`：定位匹配及导航栈启停等待。
-- `task_lease_timeout_s`：任务监督者续租期限，默认 0.75 秒，心跳线程不能自行授权。
-- `browser_heartbeat_required`：是否因浏览器心跳丢失而结束任务；当前 false。
+- `task_lease_timeout_s`：任务监督者续租期限；心跳线程不能自行授权。
+- `browser_heartbeat_required`：是否因浏览器心跳丢失而结束任务（当前值见 `config/default.yaml`）。
   此项不关闭本机任务监督、导航/SDK/相机看门狗。
 - `map_catalog` / `route_directory`：项目地图目录和路线草稿目录。
-- `handoff_timeout_s`：等待路线暂停、导航与拾取交接底盘的确认期限，默认 8 秒。
-- `pickup_timeout_s`：准备/拾取阶段的监督超时，默认 600 秒；不会沿用无限等待来持续续租。
+- `handoff_timeout_s`：等待路线暂停、导航与拾取交接底盘的确认期限。
+- `pickup_timeout_s`：准备/拾取阶段的监督超时；不会沿用无限等待来持续续租。
 
 ```bash
 # 只读 JSON 诊断：工作区问题、导航进程、地图目录；不发送任何命令。

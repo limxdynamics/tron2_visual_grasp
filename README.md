@@ -63,14 +63,20 @@ flowchart LR
 | Robot | TRON2 (upper-layer WebSocket API, factory default `10.192.1.2:5000`; override `robot.tron2.robot_ip` / `port`) |
 | Gripper | AgxGripper |
 | Camera | Intel RealSense D405 (wrist, USB 3.0) |
-| Host | Ubuntu 22.04 (x86_64 or Jetson) |
-| Route pickup only | Robot Orin NX (factory default `10.192.1.3`) with ROS 2 Humble and a built [tron2-navigation-ros2](https://github.com/limxdynamics/tron2-navigation-ros2) |
+| Host | Ubuntu 22.04 (x86_64 or Jetson) for standalone robot tasks; the D405 must be attached to that host |
+| Route pickup | Robot Orin NX (factory default `10.192.1.3`) with ROS 2 Humble, a built [tron2-navigation-ros2](https://github.com/limxdynamics/tron2-navigation-ros2), and this project's conda environment; `route` and `route-start` run on the NX |
 
-If the camera hits permission errors on first use:
+`grasp` can use a separate x86_64/Jetson host only when the D405 is attached to that host and it can reach TRON2; the hardware-free `demo` runs anywhere. `route` and `route-start` must run on the robot's Orin NX because they start the ROS 2 navigation stack locally.
+
+If the camera hits permission errors on first use, install Intel's udev rules for RealSense devices and replug the camera:
 
 ```bash
-sudo chmod a+rw /dev/bus/usb/*/*
+sudo curl -fsSL -o /etc/udev/rules.d/99-realsense-libusb.rules \
+  https://raw.githubusercontent.com/IntelRealSense/librealsense/v2.58.4/config/99-realsense-libusb.rules
+sudo udevadm control --reload-rules && sudo udevadm trigger
 ```
+
+Do not use a blanket `chmod` on `/dev/bus/usb`; it opens every USB device and does not survive replugging.
 
 The TRON2 upper-layer endpoint uses plain `ws://` without TLS or client
 authentication. The addresses above are LimX's publicly documented factory
@@ -83,12 +89,14 @@ trusted segment and never expose this endpoint to the internet.
 ## 2. Installation
 
 ```bash
-git clone https://github.com/limxdynamics/tron2_visual_grasp.git pickpicktron2
-cd pickpicktron2
+git clone https://github.com/limxdynamics/tron2_visual_grasp.git
+cd tron2_visual_grasp
 conda env create -f environment.yml
 ```
 
 `run.sh` uses and activates the `pickpicktron2` env under the current conda base (`$CONDA_EXE`, else `CONDA_BASE`, default `~/miniconda3`); set `REBOT_PYTHON=/path/to/python` to use another interpreter.
+
+On Jetson, the generic PyPI `torch` dependency pulled in by `ultralytics` is not a JetPack CUDA build. For GPU inference, or if the default wheel cannot be installed, follow [NVIDIA's PyTorch for Jetson instructions](https://docs.nvidia.com/deeplearning/frameworks/install-pytorch-jetson-platform/index.html) for your JetPack release and make sure the project environment imports that PyTorch build. CPU inference and the hardware-free `./run.sh demo` do not require CUDA.
 
 ### Offline tests
 
@@ -107,6 +115,8 @@ GitHub Actions runs the same checks on every push and pull request.
 ## 3. Quick start
 
 Launch everything with `./run.sh <command>`, never `python scripts/...` directly.
+
+**No hardware? Start with the demo.** `./run.sh demo` runs the same pickup mission with a simulated TRON2 and wrist camera (CPU OpenCV detector) and opens the console at `http://localhost:8888/`; add `--cycles 1 --web-port 0` for one headless cycle. See [Hardware-free demo](#hardware-free-demo).
 
 > **Check the ServoP protocol before enabling motion.** The [default configuration](config/default.yaml)
 > targets the current separate-arm controller. Older and transitional releases require a different
@@ -129,6 +139,20 @@ Launch everything with `./run.sh <command>`, never `python scripts/...` directly
 | `route-start` | One-command preflight and web startup; the web app starts the navigation stack per map; task motion still needs web confirmation |
 | `nav-map list\|add\|check` | Manage the route map catalog in `config/nav_maps/` |
 | `shell <script>` | Run any script in the project environment |
+
+Recommended first-run order:
+
+```bash
+./run.sh demo          # 1. no-hardware simulation
+./run.sh pose          # 2. robot is reachable
+./run.sh detect        # 3. balls are detected reliably
+./run.sh calib         # 4. hand-eye calibration (required once)
+./run.sh dry-run       # 5. grasp point looks right
+./run.sh grasp         # 6. real grasp
+./run.sh route-start   # 7. route pickup (see below)
+```
+
+Current parameter values are in [config/default.yaml](config/default.yaml); this page describes behavior and intentionally does not duplicate tuning numbers. Historical tuning records are in [development notes](docs/development-notes.md).
 
 ### Web consoles
 
@@ -189,22 +213,18 @@ All use `[x, y, z, qw, qx, qy, qz]`. `pose` prints `Wire xyz,wxyz` and the proje
 `mixed` requires an exact `prepare_ee_pose`. Old files without the selector retain
 `apply_prepare_offset` behavior (`true`: `prepare`, `false`: legacy pass-through).
 Remove the old flag when migrating. `robot.tron2.max_cartesian_velocity` limits
-interpolation and tracking targets to 1.0 m/s by default. Arrival still requires feedback.
-
-Recommended first-run order:
-
-```bash
-./run.sh pose          # 1. robot is reachable
-./run.sh detect        # 2. balls are detected reliably
-./run.sh calib         # 3. hand-eye calibration (required once)
-./run.sh dry-run       # 4. grasp point looks right
-./run.sh grasp         # 5. real grasp
-./run.sh route-start   # 6. route pickup (see below)
-```
+interpolation and tracking targets. Arrival still requires feedback.
 
 ---
 
 ### Web route pickup (`route`)
+
+`route` and `route-start` must run on the robot's Orin NX with the navigation stack
+and this project's conda environment installed there; they start the stack locally.
+The console is loopback-only by default; see [Web consoles](#web-consoles).
+
+**Language note:** The route console and most route diagnostics are currently
+Chinese-only; the UI labels quoted below are the Chinese text.
 
 Route pickup uses the LimX open-source
 [tron2-navigation-ros2](https://github.com/limxdynamics/tron2-navigation-ros2) stack
@@ -348,9 +368,11 @@ and calibrated for the intended receptacle.
 
 The blue route band constrains the base **center**, not its full footprint.
 The motion gate checks fresh poses, route identity and predicted center motion
-before every command. Its reference never shifts to the last pickup. Defaults
-use a 0.10 m soft-stop margin and 0.75 s prediction horizon. These are software
-constraints, not a physical guarantee against overshoot/localization error.
+before every command. Its reference never shifts to the last pickup. The
+soft-stop margin and prediction horizon are set by
+`navigation.route_pickup.stop_margin_m` / `prediction_s` in `config/default.yaml`.
+These are software constraints, not a physical guarantee against overshoot or
+localization error.
 `arm_base_in_body` must match the measured mounting transform if the arm and
 localized body frames differ (the default preserves the existing shared-base
 convention). The original route ID, leg and segment are retained on return.
@@ -439,13 +461,13 @@ Disabling the ROI removes the overlay. Raw recordings remain unchanged.
 
 **Tuning on site**: the grasp debug page (`http://127.0.0.1:8888`) and the route console (`http://127.0.0.1:8899`) have a live `/vision` page for camera exposure and white balance. If you explicitly exposed a console to the LAN, use that host IP instead. Changes only last for the running process; copy good values back into the config.
 
-`camera.auto_exposure_setpoint: 800` keeps D405 automatic exposure enabled while
-lowering its brightness target from the observed 1000 (not a calibrated EV offset).
-It requires enabled RealSense advanced mode and color sharing the depth sensor;
-unsupported settings fail explicitly. Manual exposure ignores this setting.
-Restart the camera task to apply it; use 1000 to restore the previous target.
-Omitting it or setting `null` leaves the device's current target unchanged.
-Check bright/shaded balls and depth in `./run.sh detect` before resuming motion.
+`camera.auto_exposure_setpoint` optionally sets the D405 automatic-exposure
+brightness target; the shipped value and measured notes are in
+[config/default.yaml](config/default.yaml). It requires enabled RealSense advanced
+mode and color sharing the depth sensor; unsupported settings fail explicitly.
+Manual exposure ignores this setting. Restart the camera task to apply it; `null`
+leaves the device's current target unchanged. Check bright/shaded balls and depth
+in `./run.sh detect` before resuming motion.
 
 For lighting-related misses, check bright/shaded balls and empty backgrounds in
 `./run.sh detect` before restarting motion tasks. Lowering `conf_threshold` can
@@ -488,13 +510,13 @@ The entry point is [scripts/squat_grasp.py](scripts/squat_grasp.py). Both standa
 | `drop_random_side` | Legacy random J1 sign selection, default `false`. Used only when alternation is disabled. If both options are `false` or omitted, preserve the configured sign. |
 | `repeat` | Return to watching after each cycle |
 | `crouched_pick.enabled` | Keep grasping/dropping nearby targets in one squat, without a count limit; `false` or omitted makes one attempt, still dropping before standing |
-| `crouched_pick.next_target_timeout_s` | Detection window after returning to observe for the next ball; default 1.0 s, positive and finite |
+| `crouched_pick.next_target_timeout_s` | Detection window after returning to observe for the next ball; must be positive and finite (current value in `config/default.yaml`) |
 | `web_port` / `web_host` / `web_record` | Debug page port (0 disables it), listen address (`127.0.0.1` by default; `0.0.0.0` is an explicit unauthenticated LAN opt-in), and recording (disabled by default; enable `web_record.enabled` to save to `captures/runs/`) |
 
 Grasp-pose parameters (pre-grasp offset, insertion depth, minimum height, jaw orientation) are under `grasp_pipeline.grasp`.
 
-`grasp_pipeline.grasp.min_base_x_m: 0.45` rejects balls or final grasp TCP poses
-with **X < 0.45 m in the arm base frame**, including insertion/class offsets.
+`grasp_pipeline.grasp.min_base_x_m` rejects balls or final grasp TCP poses whose
+**arm-base X is below the configured minimum**, including insertion/class offsets.
 Equality is allowed; this is neither camera depth nor 3D range, and unsafe poses
 are rejected, not clamped. Near-body candidates are excluded before selection,
 so another safe ball can be chosen; if none can be selected and a safety rejection
@@ -529,62 +551,59 @@ a ball that rolls after localization. Set the flag to `true` explicitly to resto
 arm tracking. Configuration loads at startup: safely stop and restart an existing
 task to apply the change; there is no hot reload.
 
-Random drop-side selection is shared by `grasp` and `route`. Each delivery draws
-independently, so the same side may repeat. `drop_joints: null` still skips the drop
-move. Keep both sides clear, including the low crouched arm sweep, before enabling
-random selection.
+The shipped configuration alternates drop sides in `grasp` and `route`: the first
+release uses the configured `drop_joints` sign, and each completed release flips J1
+for the next one. The legacy `drop_random_side` mode is an explicit opt-in only when
+alternation is disabled. `drop_joints: null` still skips the drop move. Keep both
+sides clear, including the low crouched arm sweep, before enabling either mode.
 
 Common options: `--display` (local preview windows), `--web-port <port>` (`0` disables the page), `--grasp-timeout <s>`, `--config <path>`.
 
 ### Precise approach and reverse correction
 
-`grasp` and `route` pickup share `mission.approach.control`.
-By default, 2D approach requests `max_forward_mps` all the way to the arrival
-band, then commands zero forward speed. The startup acceleration limit and
-reverse correction are unchanged. Set `forward_slowdown_enabled: true` to
-restore distance-based forward speed; configs without the key retain it.
-Safely stop and restart the task to load the configuration.
-The default enables `strict_arrival: true`: the target must remain visible and
-aligned for `arrive_frames` consecutive frames before squatting.
+`grasp` and route pickup share `mission.approach.control`. Setting
+`stop_bottom_ratio` selects the 2D approach, which aligns the detection-box bottom
+instead of relying on depth. `bottom_far_tolerance_ratio` and
+`bottom_near_tolerance_ratio` define the arrival band around `stop_bottom_ratio`;
+a side that is omitted or null falls back to `bottom_tolerance_ratio`. Smaller
+ratios mean farther away. These are image-height ratios, not metric distances.
+`arrive_frames` sets how many aligned frames are required.
 
-- 2D mode aligns the **detection box bottom**, not the ball center. With
-  `stop_bottom_ratio: 0.78`, `bottom_far_tolerance_ratio: 0.04` and
-  `bottom_near_tolerance_ratio: 0.00`, arrival requires a bottom ratio of
-  0.74–0.78 (inclusive) and horizontal alignment. Smaller ratios mean farther away.
-  Each side falls back to `bottom_tolerance_ratio` when omitted or null, preserving
-  legacy symmetric configs. Both overrides accept zero. Control, predictive braking
-  and preview use the same side tolerances and `edge_margin_px`-clamped stop line.
-  These are image-height ratios, not metric distances; zero near-side tolerance
-  rejects overshoot as arrival but cannot prevent physical inertia or detection error.
-- Entering the band stops translation immediately; yaw can still align. Restarting
-  requires `stop_line_restart_frames` consecutive visible frames (default 3) outside
-  the same edge. Jumping straight across both edges also stops before reversing.
-  Re-entry, changing sides, or losing the frame or target interrupts the streak.
-  Waiting outside the band never counts as arrival. Set this to `1` or omit it
-  for immediate corrections. This affects strict 2D approach only, not safety stops.
-- Too far drives forward; too close reverses, capped by both
-  `max_reverse_mps: 0.18` m/s and `max_forward_mps`, with base dead-zone compensation.
-  In 2D mode, `creep_forward_mps: 0` disables both forward and reverse motion.
-- 2D reverse correction, and forward motion when slowdown is enabled, use a PD loop when `forward_kp` is set:
-  `v = forward_kp·e + forward_kd·de/dt`, where `e` is the bbox-bottom distance to the
-  arrival band edge (image-height ratio, positive when far) and `de/dt` is measured
-  per frame and low-pass filtered by `forward_kd_filter_s` (negative while closing,
-  so it brakes). Outside the band the speed is floored at `min_forward_mps` and
-  capped by `max_forward_mps` / `max_reverse_mps`; the D term can brake to the floor
-  but never reverses. `forward_kp: null` restores the `slow_zone_ratio` ramp. Yaw
-  stays proportional (`yaw_gain`). The approach log prints the filtered `gap_rate`.
-- Target loss or a missing camera frame resets confirmation; neither counts as
-  arrival nor triggers blind reversing. Depth mode (`stop_bottom_ratio: null`)
-  retains distance tolerance with strict confirmation and the same reverse cap.
-- Route target locking, lost-target stops, corridor checks, and motion
-  authorization remain in force during reverse correction. The base still does
-  not drive between balls within a crouched batch.
+Entering the band stops translation immediately; yaw can still align. When
+`strict_arrival` is enabled, resuming forward or reverse motion after an overshoot,
+or after crossing the whole band, requires `stop_line_restart_frames` consecutive
+visible frames on the same side outside the band. Loss of the target or a frame
+resets confirmation; waiting outside the band never counts as arrival. Depth mode
+(`stop_bottom_ratio: null`) uses `target_distance_m` and `distance_tolerance_m`
+with the same confirmation rules.
 
-Set `strict_arrival: false` (also the fallback when omitted) to restore legacy
-one-way 2D stopping and near-field-loss arrival. Other tuned speeds, the stop line,
-and the 5-second approach timeout are unchanged. Safely stop and restart the task
-to apply the configuration. **Keep the rear clear and the emergency stop ready:
-the wrist camera does not provide rear obstacle avoidance.**
+- `forward_slowdown_enabled` selects how 2D forward speed is scheduled. When
+  disabled, the base requests `max_forward_mps` until the arrival band and then
+  zero. When enabled, forward motion uses the PD/ramp logic below. Reverse
+  correction remains active in both modes.
+- 2D speed control uses a PD law with `forward_kp`, `forward_kd` and
+  `forward_kd_filter_s` when `forward_kp` is non-null; set it to null to use the
+  `slow_zone_ratio` ramp. The output is bounded by `min_forward_mps` and
+  `max_forward_mps` / `max_reverse_mps`; the derivative term can brake but cannot
+  reverse the base. Yaw stays proportional with `yaw_gain`.
+- `strict_arrival` also uses yaw hysteresis (`yaw_start_tolerance`), brief
+  target-loss coasting (`coast_frames`) and acceleration limits
+  (`max_accel_mps2`, `max_yaw_accel_rps2`). `deadzone_mps` and `yaw_deadzone_rps`
+  lift small corrections above a configured base dead band when nonzero.
+- Continuous target loss longer than `lost_timeout_s` aborts the approach early
+  (`0` disables this); the overall approach timeout is
+  `mission.approach.timeout_s`. Route target locking, lost-target stops, corridor
+  checks and motion authorization remain active during reverse correction. The
+  base still does not drive between balls during a crouched batch.
+
+The current values and measured tuning notes are beside the keys in
+[config/default.yaml](config/default.yaml) under `mission.approach`. Configuration
+loads at startup; safely stop and restart the task after editing. Repeated short
+opposite commands can make a legged base step in place, so tune the dead band,
+hysteresis and acceleration limits together rather than copying values from another
+robot. **Keep the rear clear and the emergency stop ready; the wrist camera does
+not provide rear obstacle avoidance.** `dry-run` and `detect` check perception
+only, not stopping or posture.
 
 ### Automatic WF / SF posture selection
 
@@ -596,8 +615,8 @@ A known identity that conflicts with the setting blocks pickup.
 
 | Chassis | Crouch and observe | After the arm is parked |
 |---|---|---|
-| WF (wheel-foot) | Send `request_wf_stand_kneel` with `kneel`, wait 6 s, reset pitch, wait 1 s, pitch to 0.49 rad, wait 3 s, then move the arm to observe | Send `stand` and wait 2 s; no height steps |
-| SF (sole-foot) | Move the arm to observe while stepping down via `request_base_height` (20 steps, 0.10 s each), then pitch to 0.5 rad | Reverse only the completed steps, waiting 0.10 s each |
+| WF (wheel-foot) | `request_wf_stand_kneel` with `kneel`; `mission.posture.wf` sets the kneel/reset/pitch waits and `body_pitch_rad`; then move the arm to observe | `stand`, waiting `mission.posture.wf.stand_dwell_s`; no height steps |
+| SF (sole-foot) | Move the arm to observe while stepping down via `request_base_height`; `mission.posture` sets `squat_steps`, `squat_dwell_s` and `body_pitch_rad` | Reverse only the completed steps, waiting `mission.posture.stand_dwell_s` each |
 
 WF requires a matching GUID and a `success` result. This confirms acceptance, **not**
 completion. `robot.tron2.posture_timeout_s` controls the reply timeout, while
@@ -613,7 +632,7 @@ stop ready. Perception-only `dry-run` cannot validate physical posture.
 ### Several balls per squat
 
 The in-place sequence is **approach once → squat once → observe → grasp → retract
-→ random-side drop → retract → observe again**. The base does not drive between
+→ alternating-side drop → retract → observe again**. The base does not drive between
 balls. Each new detection uses a fresh wrist image and the current arm pose.
 After the last ball, the arm parks before the body pitch/height are restored.
 
@@ -621,7 +640,9 @@ After the last ball, the arm parks before the body pitch/height are restored.
   returns and the arm reaches the observe pose, wrist detection starts and the
   first valid grasp proceeds without waiting out the search window.
   `mission.posture.pitch_delay_s` (before pitching) and `pitch_dwell_s` (after
-  pitching) both default to zero; increase them if the body needs time to settle.
+  pitching) can add settling time; read their current values in
+  [config/default.yaml](config/default.yaml) and increase them if the body needs
+  time to settle.
 - The first search uses `mission.grasp_timeout_s` (or `--grasp-timeout` for `grasp`);
   later searches use `crouched_pick.next_target_timeout_s`. This bounds detection,
   not the subsequent arm motion or tracking, which retain their own timeouts.
@@ -646,53 +667,26 @@ height with the emergency stop ready before unattended use.
 
 ### Cycle speed
 
-The initial cycle tuning in [config/default.yaml](config/default.yaml) targeted
-approximately 1.5x motion speed, with action waits reduced to about two-thirds
-(rounded up to milliseconds). The first table records that earlier tuning;
-the arm-only update below supersedes its arm settings. Both `grasp` and the pickup
-portion of `route` use these settings; route-following speed is unchanged.
+Cycle speed is controlled by `config/default.yaml`; this README deliberately does
+not copy the current numbers. The main groups are:
 
-| Stage / config key | Before → after initial tuning |
-|--------------------|--------------------|
-| Observe, retract, drop, return to watch: `robot.tron2.joint_speed_rad_s` | 1.2 → 1.8 rad/s |
-| Base approach: `mission.approach.control.min_forward_mps` / `max_forward_mps` | 0.15 / 0.6 → 0.225 / 0.9 m/s |
-| Base turning: `mission.approach.control.max_yaw_rps` | 0.7 → 1.05 rad/s |
-| Approach gains: `mission.approach.control.forward_gain` / `yaw_gain` | 0.4 / 2.4 → 0.6 / 3.6 |
-| Depth-mode creep: `mission.approach.control.creep_forward_mps` | 0.3 → 0.45 m/s (only an on/off flag in 2D mode) |
-| Squat / stand step waits: `mission.posture.squat_dwell_s` / `stand_dwell_s` | 0.15 → 0.10 s each |
-| Body pitch wait: `mission.posture.pitch_dwell_s` | 1.0 → 0.667 s |
-| Tracking: `grasp_pipeline.grasp.tracking.max_speed_m_s` / `max_rot_speed_rad_s` | 0.25 / 1.5 → 0.375 m/s / 2.25 rad/s |
-| Non-tracking grasp: `grasp_pipeline.grasp.move_duration_s` | 1.0 → 0.667 s |
-| Final tracking move: `grasp_pipeline.grasp.tracking.final_duration_s` | 0.3 → 0.2 s |
-| Gripper wait: `robot.gripper.tron2.settle_s` | 0.5 → 0.334 s |
-| Between cycles: `mission.cycle_delay_s` | 0.5 → 0.334 s |
-| Camera handoff: `mission.camera_switch_delay_s` | 1.0 → 0.667 s (unused when sharing the wrist camera) |
+- `mission.approach.control`: base forward/yaw caps, gains, stop band, hysteresis,
+  acceleration limits and approach timeouts.
+- `mission.posture` and `mission.posture.wf`: SF/WF steps, pitch and settling waits.
+- `robot.tron2.joint_speed_rad_s` and `robot.tron2.speed_percent`: observe, retract,
+  drop and other joint moves.
+- `grasp_pipeline.grasp.move_duration_s` and `grasp_pipeline.grasp.tracking`:
+  non-tracking Cartesian move time and wrist-tracking limits.
+- `robot.gripper.tron2.settle_s`, `mission.camera_switch_delay_s` and
+  `mission.cycle_delay_s`: gripper, camera-handoff and between-cycle waits.
+- `navigation.ros2.profiles`: route-following speed limits, separate from pickup.
 
-The latest **arm-only** update raises commanded speeds by 30% from the settings
-immediately before this update. Durations are divided by 1.3, rounded up to
-milliseconds (about 23% shorter, not 30%). Base motion, posture and all waits
-remain unchanged by this update.
-
-| Arm config key | Previous → current |
-|----------------|--------------------|
-| `robot.tron2.joint_speed_rad_s` | 2.3 → 2.99 rad/s |
-| `grasp_pipeline.grasp.tracking.max_speed_m_s` | 0.375 → 0.4875 m/s |
-| `grasp_pipeline.grasp.tracking.max_rot_speed_rad_s` | 2.25 → 2.925 rad/s |
-| `grasp_pipeline.grasp.move_duration_s` | 0.667 → 0.514 s |
-| `grasp_pipeline.grasp.tracking.final_duration_s` | 0.2 → 0.154 s |
-
-`robot.tron2.speed_percent` remains at 100. Detection/arrival confirmation frames,
-camera warm-up, physical dead zones, timeouts, squat count, poses, joint limits and
-the grasp height floor are unchanged. The robot-level arm/gripper settings also
-affect other commands using the same configuration.
-
-These are command-speed and wait changes, not a measured cycle throughput
-improvement or a verified hardware speed limit. Shorter posture/gripper waits do not make those actuators physically
-move faster; neither provides reliable arrival feedback here. Validate the new
-timings on hardware in a clear area with the emergency stop ready, particularly
-gripper closure before retraction and body settling before arm motion. `dry-run`
-and `detect` check perception only, not motion safety. Restore the previous values
-above if settling or grasp reliability degrades.
+Read the inline comments beside each key for measured history and safe tuning
+ranges. Change one group at a time, stop/restart the task and test in a clear area
+with the emergency stop ready. Command limits are not a measured cycle-throughput
+claim or a verified hardware limit. The earlier tuning tables are preserved as
+[development notes](docs/development-notes.md); they are historical and may differ
+from the shipped values.
 
 ---
 

@@ -80,6 +80,10 @@ authentication in documentation and UI text.
   instead of hardcoding values in scripts.
 - The extensive inline comments are **load-bearing experiment notes**. Preserve
   them — they come from measured runs.
+- Current parameter values belong in [config/default.yaml](config/default.yaml).
+  User-facing documentation should explain keys and behavior, not duplicate current
+  tuning numbers. Put historical tuning records in
+  [docs/development-notes.md](docs/development-notes.md).
 
 ## Conventions
 

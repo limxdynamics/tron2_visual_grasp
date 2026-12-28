@@ -12,8 +12,8 @@ camera:
   fps: 30                     # 相机采集帧率，帧/秒
   # 自动曝光开启时不使用 exposure_us；手动曝光时间单位为微秒。
   auto_exposure: true          # true: auto exposure; false: use exposure_us
-  # D405 自动曝光目标亮度：现场读取为 1000，先降至 800 减少过曝，并非严格 -1 EV。
-  # 仅自动曝光时生效；null 不改设备当前值，恢复原亮度请设 1000。修改后重启相机业务。
+  # D405 自动曝光目标亮度：出厂读取为 1000，当前配置值见下一行；降低该值可减少过曝，但并非严格 -1 EV。
+  # 仅自动曝光时生效；null 不改设备当前值；恢复出厂目标请设 1000。修改后重启相机业务。
   auto_exposure_setpoint: 1000
   exposure_us: 2700          # D405 color exposure in microseconds; used only in manual mode
   # null leaves the device setting untouched (D405 default: auto); false locks

@@ -7,6 +7,8 @@ RoboSense 驱动 → FAST-LIO 定位 → PCT → SCAN-Planner（实时避障，�
 
 ## 一次性准备（机器人 Orin NX，出厂默认 10.192.1.3）
 
+`route` / `route-start` 必须运行在机器人 Orin NX 上；本项目的 conda 环境和 ROS 2 导航栈都装在这台机器上。
+
 ```bash
 # 1. 编译导航栈（含两个 GPL 伴随仓库；需 Ubuntu 22.04 aarch64 + ROS 2 Humble）
 mkdir -p ~/tron2-navigation-workspace && cd ~/tron2-navigation-workspace
@@ -16,10 +18,17 @@ cd tron2-navigation-ros2 && ./install.sh full-nx --jobs 4 --with-tests
 
 # 2. 确认没有其他占用雷达或自行定位的服务在运行（预检发现残留雷达/导航进程会拒绝启动）。
 
-# 3. 用开源栈建图（推着机器人走一圈），再登记到本项目地图目录：
+# 3. 在 NX 上安装本项目环境（route/route-start 必须与导航栈同机运行）
+cd ~
+git clone https://github.com/limxdynamics/tron2_visual_grasp.git
+cd tron2_visual_grasp
+conda env create -f environment.yml
+# Jetson 上如需 GPU 推理，按 README 的安装章节安装匹配 JetPack 的 PyTorch。
+
+# 4. 用开源栈建图（推着机器人走一圈），再登记到本项目地图目录：
 cd ~/tron2-navigation-workspace/tron2-navigation-ros2
 ./navi.sh map court_a   # 另一终端：./navi.sh save；然后 ./navi.sh pct
-cd ~/pickpicktron2 && ./run.sh nav-map add court_a
+cd ~/tron2_visual_grasp && ./run.sh nav-map add court_a
 ./run.sh nav-map check court_a   # 预览与点云对齐度
 ./run.sh nav-map list
 ```
@@ -30,7 +39,7 @@ cd ~/pickpicktron2 && ./run.sh nav-map add court_a
 用 `./run.sh pose` 只读核对控制器反馈。WF/SF 自动识别并不识别固件版本。
 
 ```bash
-cd ~/pickpicktron2
+cd ~/tron2_visual_grasp
 ./run.sh route-start          # 只读检查：./run.sh route-start --check；禁止实车：--no-motion
 # 控制台默认只监听 NX 本机：先用 ssh -L 8899:127.0.0.1:8899 <用户>@<NX> 转发，
 # 再打开 http://127.0.0.1:8899；或显式 ./run.sh route-start --web-host 0.0.0.0

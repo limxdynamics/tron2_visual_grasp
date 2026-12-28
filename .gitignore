@@ -7,17 +7,15 @@ __pycache__/
 *.pyc
 sdk/*
 *.npz
-# Simulated eye-in-hand mount for ./run.sh demo; real calibrations stay local.
+!/config/calibration/realsense_d405/hand_eye.npz
 !config/calibration/sim_d405/hand_eye.npz
 captures/
-nohup.out
-*.log
-*.mp4
-models/
-*.pt
-*.pth
-*.onnx
-*.engine
-.env
-.vscode/
-.pytest_cache/
+/Miniconda3-*.sh*
+/nohup.out
+/wget-log*
+config/*.hsv-backup.*.bak
+config/*.bak
+config/drawn_routes/*
+!config/drawn_routes/.gitkeep
+config/nav_maps/*
+!config/nav_maps/.gitkeep

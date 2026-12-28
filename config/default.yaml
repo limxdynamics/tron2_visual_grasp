@@ -1,240 +1,348 @@
+# 默认运行配置：距离通常为米，角度为弧度，时间为秒；特殊单位见各项说明。
+# 配置在启动时加载，修改后需安全停止并重启相关业务，不会自动热更新。
+# 保留原有英文实验记录；以下中文注释说明参数含义及调参注意事项。
+
+# 腕部 RGB-D 相机：用于彩色检测、深度测量和手眼标定。
 camera:
+  # type 选择驱动；serial 为 null 时按型号匹配，多台同型号相机时需指定序列号。
   type: realsense_d405
   serial: null                 # null binds by model from type; set it when two units of the same model are attached
-  # 848x480 cut per-frame CPU ~2x but the ~20px far ball flickered
-  # out of detection and the approach timed out; the stage timings showed
-  # perception was not the bottleneck.
-  color_width: 1280
-  color_height: 720
-  fps: 30
+  color_width: 1280            # 彩色图像宽度，像素
+  color_height: 720            # 彩色图像高度，像素
+  fps: 30                     # 相机采集帧率，帧/秒
+  # 自动曝光开启时不使用 exposure_us；手动曝光时间单位为微秒。
   auto_exposure: true          # true: auto exposure; false: use exposure_us
-  exposure_us: 11000           # D405 color exposure in microseconds; used only in manual mode
+  # D405 自动曝光目标亮度：现场读取为 1000，先降至 800 减少过曝，并非严格 -1 EV。
+  # 仅自动曝光时生效；null 不改设备当前值，恢复原亮度请设 1000。修改后重启相机业务。
+  auto_exposure_setpoint: 1000
+  exposure_us: 2700          # D405 color exposure in microseconds; used only in manual mode
+  # null leaves the device setting untouched (D405 default: auto); false locks
+  # white_balance_k. Tune live from the console's exposure/white-balance page.
+  # null 不改设备当前设置（D405 默认自动）；false 锁定为 white_balance_k。可在控制台曝光/白平衡页面实时确认色温。
+  auto_white_balance: null     # null: device default; true: auto; false: lock white_balance_k
+  white_balance_k: 5500        # 手动白平衡色温，开尔文；D405 范围 2800..6500，步长 10；仅 false 时生效
 
+# 手眼标定：建立相机与机械臂之间的坐标变换。
 calibration:
   aruco:
+    # 标记边长必须测量黑框外边缘；边长误差会按比例影响手眼平移结果。
+    # 实测 RGB-D/PnP 深度比约 1.04，因此打印边长约为 0.092*1.04 ~= 0.096 m。
     # RGB-D vs solvePnP depth cross-check during calibration read a consistent
     # RGB-D/PnP ratio ~1.04, i.e. PnP under-ranged the marker -> the printed side
     # is ~0.092*1.04 ~= 0.096m, not 0.092m. Confirm with calipers on the black
     # border's outer edge; marker_length scales hand-eye translation 1:1.
-    marker_length_m: 0.096
-    dict_id: 0
-    target_marker_id: 0
-  hand_eye_method: TSAI
+    marker_length_m: 0.096     # 标记黑框外边长，米
+    dict_id: 0                # OpenCV ArUco 字典编号，0 对应 DICT_4X4_50
+    target_marker_id: 0       # 用于标定的目标标记 ID
+  hand_eye_method: TSAI        # 手眼标定求解方法
   # Fixed camera-to-gripper rotation trim, applied in the TCP/gripper frame before
-  # composing T_cam2base. Use this only for a measured mounting-axis mismatch;
-  # prefer rerunning hand-eye calibration when the marker invariance test is poor.
+  # composing T_cam2base. Use this only for a measured mountinatuog-axis mismatch;
+  # prefer rerunning hand-eye calibration when the solve residuals are high.
   hand_eye_rotation_compensation_rpy_rad:
-    roll: 0.0
-    pitch: 0.0
-    yaw: 0.0
+    # 在 TCP/夹爪坐标系中施加固定旋转补偿，再合成相机到基座的变换。
+    # 仅用于实测确认的安装轴偏差；标记位置不变性验证较差时，应优先重新标定。
+    roll: 0.0                 # 绕 X 轴的滚转补偿，弧度
+    pitch: 0.0                # 绕 Y 轴的俯仰补偿，弧度
+    yaw: 0.0                  # 绕 Z 轴的偏航补偿，弧度
+  # 基座坐标系下的平移补偿，米；与上方夹爪坐标系中的旋转补偿不同。
   hand_eye_compensation_m:
-    x: 0.00
+    x: 0.0 
     y: 0.0
     z: 0.0 #0.023
   
 
+# 网球检测：使用 detection.yolo 的 YOLO 模型。
 detection:
-  # Classical HSV + round-contour filtering on CPU (utils/opencv_tennis.py).
-  conf_threshold: 0.35
+  conf_threshold: 0.4          # YOLO 模型置信度阈值
+  # 仅 ./run.sh demo 使用：对模拟腕部相机的合成图像做 CPU 颜色/形状检测。
   tennis:
+    conf_threshold: 0.35
     class_name: "tennis ball"
-    # OpenCV HSV: H=0..179, S/V=0..255. Yellow/green felt; tolerate shadows.
-    # Tune from actual camera frames if white balance or lighting changes.
     hsv_lower: [22, 65, 40]
     hsv_upper: [48, 255, 255]
-    morph_kernel_px: 3       # close small seam gaps, remove isolated noise
-    min_area_px: 80          # reject tiny unreliable blobs
-    max_area_fraction: 0.35  # reject large background regions
+    min_chroma: 0
+    roi_side_margin_ratio: 0.0
+    morph_kernel_px: 3
+    min_area_px: 80
+    max_area_fraction: 0.35
     min_aspect_ratio: 0.72
     min_circularity: 0.68
     min_solidity: 0.90
     min_circle_fill: 0.68
     min_colour_fraction: 0.65
     max_det: 10
+  # Ultralytics YOLO (utils/yolo_tennis.py)：支持 detect / segment / OBB 模型（.pt/.onnx/.engine）。
+  # 分割模型用实例掩膜求抓取深度；纯检测框模型用框内切椭圆作为球的轮廓。
+  yolo:
+    model: models/tennis_0904_best.pt    # 相对项目根目录，或绝对路径
+    classes: null              # 只保留这些模型类别名；null 保留全部
+    class_name: "tennis ball"  # 输出统一改名，需与 mission.target_class 匹配；null 保留模型类别名
+    imgsz: 640                 # 推理输入尺寸，应与训练一致
+    iou: 0.5                   # NMS IoU 阈值
+    max_det: 20                # 每帧最多保留的候选数
+    device: null               # null 自动选择；"cpu"、0（GPU 0）等
+    half: false                # GPU 上 FP16 推理
+    # 左右各排除的画面宽度比例，0 <= 值 < 0.5；0 关闭，0.10 表示只识别中间 80%。
+    # 球的完整检测框须位于 ROI 内；所有识别阶段（含腕部抓取）生效，不裁图、不改变坐标。
+    roi_side_margin_ratio: 0.08
+    reject_edge: true          # 丢弃贴画面边缘的框：不完整的球中心和尺寸不可靠
 
+# TRON2 机载机械臂及夹爪驱动。
 robot:
-  type: tron2                  # tron2 | piperx
+  type: tron2
   tron2:
-    robot_ip: 10.192.1.2       # upper-layer WebSocket API, ws://ip:port
+    arm_model: piper_x         # 仅供机载机械臂的正运动学回退使用
+    # 上层 WebSocket 地址为 ws://robot_ip:port；accid 为 null 时从机器人通知中获取。
+    # stream_hz 为命令发送频率，须高于 10 Hz；控制器命令超时为 0.2 秒。
+    # robot_ip 是公开的出厂默认值，可按实际网络覆盖；ws:// 无 TLS/认证，只在隔离可信网络使用。
+    robot_ip: 10.192.1.2       # factory default (public); override for your network; ws:// has no TLS/auth
     port: 5000
-    accid: null                # request account; null learns it from notify_robot_info (set it only to pin a specific robot)
+    accid: null                # null learns it from notify_robot_info
     stream_hz: 100.0           # must stay above 10Hz: controller command_timeout is 0.2s
-    feedback_hz: 30.0
-    connect_timeout_s: 10.0
-    feedback_timeout_s: 2.0
-    posture_timeout_s: 30.0    # wait for matching response_wf_stand_kneel; failure/timeout aborts
-    # The WF stand takes the arm away; in testing a program restart got it back.
-    # A joint move the arm ignores after a stand reconnects and retries this long.
-    arm_reacquire_timeout_s: 15.0
-    motion_timeout_extra_s: 4.0
+    feedback_hz: 30.0          # 状态反馈频率，Hz
+    connect_timeout_s: 10.0    # 连接超时，秒
+    feedback_timeout_s: 2.0    # 状态反馈超时，秒
+    posture_timeout_s: 30.0    # WF 跪下或站起请求等待同一 GUID 确认的超时，秒
+    arm_reacquire_timeout_s: 15.0  # 仅 WF 站起后首次关节动作断线或被占用时允许重连；0 禁用
+    motion_timeout_extra_s: 4.0 # 运动预计时长之外的额外超时余量，秒
+    # speed_percent 为整臂速度百分比，1..100，50 为半速。
+    # joint_speed_rad_s 为关节速度上限，弧度/秒；当前为原 2.3 的 1.3 倍。
     speed_percent: 100         # whole-arm motion speed, 1-100 (%); lower is slower, 50 = half speed
-    joint_speed_rad_s: 3.0     # per-joint speed cap for request_yg_servoj moves (2.8 ran OK in testing with settle <0.25s; piper joints top out ~3.1 rad/s, so this is the ceiling)
-    # Driver-side safety cap on every request_twist, on top of the mission's own limits
-    # (mission.approach.control). Larger requests are clipped and reported once.
-    max_twist_mps: 0.8         # |x| and |y| base velocity cap, m/s
-    max_twist_rps: 1.0         # |yaw| base rate cap, rad/s
+    max_cartesian_velocity: 1.0  # m/s，与本体 piper_x.servo 同步，限制阻塞插值和跟踪；0 仅关闭上层限速
+    joint_speed_rad_s: 3.0 # per-joint speed cap for request_yg_servoj moves; 1.3x previous 2.3
     # Look-down observe joints (rad): the wrist camera sees the table and top-down
     # grasps stay reachable. Joints=0 aims the camera forward, putting objects far
-    # ahead where a straight-down grasp is unreachable. Measured on the real arm.
+    # ahead where a straight-down grasp is unreachable. From reference pregrasp_pose.py.
     # j4 kept just inside the piper_x wrist limit (+/-1.5533 rad = +/-89 deg).
-    observe_joints: [-0.046, 1.238, -1.931, 1.530, -0.023, 0.046]
+    # observe_joints: [-0.046, 1.238, -1.931, 1.530, -0.023, 0.046]
+    # 俯视观察姿态的六个关节角，弧度；全零姿态可能使相机朝前，目标过远而不可达。
+    observe_joints : [0.0, 0.77, -0.626, 0.701, 0.0, 0.0]
     # Stowed joints the arm folds to before the body stands back up.
-    park_joints: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-    # The arm servo controller reports/accepts ee poses RELATIVE to prepare_ee_pose (a position
-    # offset along base axes; orientation right-multiplied onto prepare). The driver
-    # composes them back to absolute base poses so hand-eye calibration and grasp
-    # share one rigid frame. Leave prepare_ee_pose null to auto-derive it from FK at
-    # prepare_joints (only the orientation matters). If calibration translation still
-    # blows up, paste the arm controller's prepare_ee_pose here.
-    apply_prepare_offset: true   # false restores the raw prepare-relative poses
-    prepare_joints: null         # null uses park_joints; FK'd only when prepare_ee_pose is null
-    # ee_link pose at the prepare posture, copied from the arm controller's
-    # prepare_ee_pose parameter: [x,y,z, qw,qx,qy,qz].
+    park_joints: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0] # 身体站起前的收臂关节角，弧度
+    # 普通臂 separate 模式。按实车控制器版本选择，不能从 WF/SF 或 7 个数推断协议。
+    # base_link: 反馈和 ServoP 均为整机 base_Link 绝对位姿（06e6582b 起）。
+    # mixed: 反馈为整机绝对位姿，指令仍相对 prepare（b3173db3 后、06e6582b 前）。
+    # prepare: 老版反馈和指令均相对 prepare。不要再同时设置 apply_prepare_offset。
+    servo_pose_protocol: base_link
+    # piper_x_whole_body.<machine>.arm_mount_xyz，米，仅平移，不旋转。
+    # 驱动在收发处转换；手眼、抓取限位和地图投影仍使用机械臂基座坐标。
+    arm_mount_xyz:
+      WF: [0.010, 0.0, 0.26915]
+      SF: [0.016, 0.0, 0.26915]
+    # Legacy offsets use base axes and a rotation right-multiplied onto prepare.
+    # Only prepare mode can derive a missing prepare_ee_pose from FK at these joints.
+    prepare_joints: null         # null uses park_joints
+    # ee_link pose at the prepare posture, copied from the controller
+    # piper_x.prepare_ee_pose (piperx_common/params.yaml): [x,y,z, qw,qx,qy,qz].
+    # 准备姿态下的 ee_link 位姿：[x,y,z, qw,qx,qy,qz]，位置为米，姿态为四元数。
+    # 仅 prepare / mixed 使用，mixed 必须填控制器的准确值；base_link 不使用此参数。
     prepare_ee_pose: [0.238598, 0.0, 0.229199, 0.521292, 0.521292, 0.47776, -0.47776]
-  piper:
-    model: piper_x              # piper | piper_h | piper_l | piper_x
-    firmware: v189             # default | v183 | v188 | v189, from get_firmware()
-    interface: socketcan
-    channel: can0
-    bitrate: 1000000
-    speed_percent: 50
-    tcp_offset_m: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]   # gripper TCP relative to the flange
-    enable_timeout_s: 10.0
-    motion_settle_s: 0.5
-    motion_timeout_extra_s: 3.0
-    feedback_timeout_s: 2.0
   gripper:
     tron2:
+      # max_distance_m 为实际最大开口，米；scale 为协议 position 满量程。
+      # position 越大表示夹爪越闭合时，须将 invert 设为 true。
       max_distance_m: 0.09       # physical jaw span used to normalise request_set_yg_claw_cmd
       scale: 1.0                 # full-scale value of data.position (1.0 for 0..1, 100 for 0..100)
       invert: false              # true when a larger position means closed
-      default_effort: 10.0
-      max_effort: 10.0
-      settle_s: 0.1            # no jaw feedback: retain a closing/opening wait (0.5 also worked in testing; raise if the ball slips out)
-    piper:
-      max_distance_m: 0.07
-      default_force_n: 1.0
-      max_force_n: 3.0
-      grasp_min_width_m: 0.004   # jaws wider than this after closing means an object is held
-      settle_s: 0.8
-  # tron2 ignores x..yaw and moves to robot.tron2.observe_joints; only duration
-  # is read (a minimum move time). The pose fields are used by piperx only.
+      default_effort: 10.0     # 默认夹持力度，采用控制器协议单位
+      max_effort: 10.0         # 夹持力度上限，采用控制器协议单位
+      # 无夹爪位置反馈，settle_s 用于保留开合后的等待，不能据此确认已抓住物体。
+      settle_s: 0.334          # no jaw feedback: retain a closing/opening wait
+      # 投放前查询夹爪状态；返回 position 单位为米（与下发的 0~1 不同），不大于 grasp_min_width_m 视为空夹，跳过投放。
+      state_request: request_get_yg_claw_state  # claw state query title; reply is response_*
+      grasp_min_width_m: 0.02    # tennis ball ~65mm; empty closed jaws read ~0
+  # 准备位置由 robot.tron2.observe_joints 指定。
   ready_pose:
-    x: 0.0
-    y: 0.0
-    z: 0.0
-    roll: 0.0
-    pitch: 0.0
-    yaw: 0.0
-    duration: 0.0
+    duration: 0.0              # 最短运动时间，秒
 
 # Whole-body task (scripts/squat_grasp.py): stand still and watch, and once a
 # target is in view drive up to it (approach), squat, grasp it with the wrist
-# camera, release it at drop_joints, then stand up. With approach.enabled false
-# the base never moves, so the target must already be within reach of the squatted arm.
+# camera, drop while crouched, look for more, then stand up. With approach.enabled
+# false the base never moves, so the target must already be within reach of the squatted arm.
+# 全身拾取：站立观察 -> 靠近 -> 下蹲 -> 抓取/投放/再观察 -> 收臂并站起。
+# 关闭 approach.enabled 后底盘不移动，目标必须已在下蹲后的机械臂可达范围内。
 mission:
-  repeat: true                # release, stand, return to watch, repeat; dry-run stays single-cycle
-  cycle_delay_s: 0.0           # pause after standing up, before returning to watch
+  # repeat 控制整轮任务是否重复；dry-run 仍只进行一次感知。
+  # cycle_delay_s 为每轮结束（含靠近丢球或超时）到再次观察前的暂停时间，秒。
+  repeat: true                # finish crouched pickup, stand, return to watch, repeat; dry-run stays single-cycle
+  cycle_delay_s: 0.334         # pause before watching again
   # One class name or a list. With a list, target_priority decides which object wins:
   # nearest = closest of any listed class; confidence = strongest detection;
   # centered = closest to the image centre column; order = first listed class visible.
+  # 目标类别可为单个名称或列表。优先级 nearest=最近，confidence=评分最高，
+  # centered=最接近图像中心列，order=按类别列表顺序选择首个可见类别。
   target_class: 
     - "tennis ball"
   target_priority: centered   # nearest | confidence | centered | order
+  grasp_target_lock_enabled: false  # 仅 grasp/dry-run：false 每帧按优先级重选；不改变巡线锁球
+  target_lock_step_ratio: 0.15  # 普通观察/靠近：相对上次匹配中心的最大位移，占画面宽度的比例
   # Camera used while watching for the target, merged over the top-level camera.
   # Matching the top-level camera shares the single wrist D405 for both stages.
   watch_camera:
+    # 观察相机配置会覆盖合并到顶层 camera；配置一致时与抓取共用同一台腕部 D405。
     type: realsense_d405
     serial: null
   # Arm joints held while watching so the camera looks forward at the floor ahead.
-  watch_joints: [0.0, 0.77, -0.626, 0.701, 0.0, 0.0]
-  # true moves the arm to robot.tron2.observe_joints after the kneel and body pitch
-  # waits; false grasps straight from watch_joints, skipping that move.
-  observe_before_grasp: true
-  # Arm joints (rad) to move to before opening after a successful grasp, while
-  # still kneeling; null releases at the park pose.
-  drop_joints: null
-  detect_on_frames: 3          # frames with a target in view before the approach (or squat) starts
+  watch_joints: [0.0, 0.77, -0.626, 0.701, 0.0, 0.0] # 观察时保持的关节角，弧度；相机朝前方地面
+  # Arm joints (rad) to move to before opening after a successful grasp, in both
+  # `grasp` and `route`; null releases at the park pose. Drops happen while crouched.
+  # 投放前移动到此关节姿态，弧度；null 表示在收臂位直接投放。
+  # 原地投放保持蹲姿。
+  drop_joints: [1.75, 0.0, 0.0, 0.0, 0.0, 0.0]
+  # 左右交替仅改变第一关节的正负号；启用前确认左右两侧及蹲姿扫臂空间均无障碍物。
+  # 首次按 drop_joints 的符号投放，每次松爪后换侧；跨下蹲轮次保持，重启任务后重置。
+  drop_alternate_side: true   # alternation takes priority over drop_random_side
+  drop_random_side: false     # legacy random mode; both false keeps the configured sign
+  detect_on_frames: 4          # frames with a target in view before the squat starts
+  # 全场扫描路线例外：一帧见球即暂停导航；停车后仍按此帧数复核深度定位。
   # Count those hits anywhere in the last N frames instead of consecutively.
   # Confidence hovers around the threshold and breaks a consecutive run almost
   # every time. 0 restores the strict consecutive rule.
-  detect_window_frames: 8
-  grasp_timeout_s: 5.0
-  camera_switch_delay_s: 1.0
+  # 在最近 detect_window_frames 帧内累计 detect_on_frames 次命中后触发拾取；
+  # 窗口为 0 时要求严格连续命中，可用于区分偶发检测与稳定目标。
+  detect_window_frames: 6
+  grasp_timeout_s: 1.5    # 下蹲后首次寻找目标的时间窗口，秒；不代替运动/跟踪超时
+  crouched_pick:
+    # 蹲姿连续拾取不限数量；回观察位后在 next_target_timeout_s 秒内寻找下一目标。
+    # 无有效目标、一次抓取失败或收到停止请求时结束本轮，再收臂并站起。
+    enabled: true             # no count limit; grasp/drop/reobserve without standing between objects
+    next_target_timeout_s: 0.5 # after returning to observe, stop on no valid target or the first failed grasp
+  camera_switch_delay_s: 0.667 # 相机阶段切换后的等待时间，秒
   # Visual servo on the watch camera that drives the base up to the target
   # before the squat. 2D mode (stop_bottom_ratio set) needs no depth or
-  # hand-eye. Values are field-tuned on the real robot.
+  # hand-eye. Values are the field-tuned ones from the old approach_and_grasp.
   approach:
-    enabled: true
-    timeout_s: 120.0
+    # 下蹲前的底盘视觉靠近；设置 stop_bottom_ratio 时使用不依赖深度/手眼标定的 2D 模式。
+    enabled: true              # 是否启用视觉靠近
+    # 2026-11-26 实测：球深度 1.55 m 起步，指令 0.36 m/s 但 4.5 s 只走约 0.4 m，刚进到位带 stable=2/6 即在 5 s 超时。
+    timeout_s: 120.0         # 靠近超时，秒（原 5.0）
+    # twist_hz 为速度命令重发频率，Hz；停止发送后底盘会停车。
     twist_hz: 30.0             # request_twist resend rate; the base stops if it goes quiet
     control:
-      target_distance_m: 0.45
-      distance_tolerance_m: 0.06
-      center_tolerance: 0.04
+      target_distance_m: 0.45    # 深度模式下的目标距离，米
+      distance_tolerance_m: 0.06 # 深度模式下的距离允许误差，米
+      center_tolerance: 0.029     # 水平对准误差容限，以图像半宽归一化
+      # center_offset 为目标列相对中心的偏移/图像半宽，正值向右，用于补偿相机安装偏差。
       center_offset: 0.0       # aim column as a fraction of half-width; +right, to cancel camera mounting bias
-      forward_gain: 0.4
-      yaw_gain: 2.4
-      # In 2D mode the forward speed ramps between these two with the gap left to
-      # the stop line: min at the line, max with the target still far up frame.
-      min_forward_mps: 0.15
+      forward_gain: 0.38          # 深度模式下距离误差到前进速度的比例增益
+      yaw_gain: 4.2              # 水平归一化误差到转向角速度的比例增益
+      # 2D 前进默认不随距离减速：到位带前请求 max_forward_mps，入带即停。
+      # 设为 true 恢复下方 PD / 斜坡调速；不改变起步加速度、转向、后退纠偏或深度模式。
+      forward_slowdown_enabled: false
+      # 2026-11-25 小指令晃腿分析：控制器 cmd_calib 已把 0.05~0.2 的小指令推出策略死区，
+      # 上层不再钳位最小速度（原 min_forward 0.225、deadzone 0.22、yaw_deadzone 0.24）。
+      min_forward_mps: 0.18     # 距离调速下限，米/秒；关闭前进减速时不用于 2D 前进（原 0.225）
+      # 2026-11-26：旧斜坡按“距停车线/整幅画面”线性降速，远处也只有 0.2 m/s 左右，靠近常超 5 s；
+      # 提高 min_forward 提速又会以 ~0.29 m/s 冲进到位带而超调后退。改为远处 max_forward 全速，
+      # 只在到位带边缘前 slow_zone_ratio（画面高度比例）内线性降到 min_forward。null 恢复旧斜坡。
+      slow_zone_ratio: 0.2    # 2D 减速区宽度，未实测；仍超调则加大，仍慢则减小
+      # 2026-11-26：2D 前进改用 PD：v = forward_kp·e + forward_kd·de/dt。e 为检测框底边到到位带边缘的
+      # 画面高度比例（偏远为正），de/dt 为逐帧测得并低通滤波的变化率（靠近时为负，起刹车作用）。
+      # 到位带外输出不低于 min_forward_mps，上限 max_forward_mps / max_reverse_mps；D 只能刹到下限、不会反向。
+      # forward_kp 为 null 时恢复上面的 slow_zone_ratio 斜坡。kp 1.4 约在 e=0.25 处达到 0.36 m/s 上限，
+      # 与原减速区一致；kd 未实测，仍冲过到位带则加大，靠近犹豫/抖动则减小或加大滤波。
+      forward_kp: 2.5          # 前进比例增益，m/s 每单位画面高度比例；null 用斜坡
+      forward_kd: 0.2          # 前进微分增益，m/s 每（画面高度比例/秒）；0 为纯 P
+      forward_kd_filter_s: 0.15 # 微分项低通时间常数，秒；越大越平滑但越滞后
       # The base ignores anything slower than this, so corrections are lifted past
       # it rather than sent as commands that quietly do nothing.
-      deadzone_mps: 0.12
-      max_forward_mps: 0.6     # 0.8 tried: more blur, target lost more often
-      max_yaw_rps: 0.7         # 0.9 tried: overshot the target side to side
+      deadzone_mps: 0.0          # 平移速度死区，米/秒；非零修正会抬至此门槛；0 关闭（原 0.22）
+      max_forward_mps: 0.36       # 最大前进速度，米/秒；从 0.8 降低，使视觉靠近更慢
+      max_yaw_rps: 2.0          # 最大转向角速度，弧度/秒
       # Turning in place has its own dead zone: below this the base does not
       # rotate, so an aim error outside center_tolerance is lifted up to it.
-      yaw_deadzone_rps: 0.2
-      creep_forward_mps: 0.3   # 2D mode only uses it as an on/off flag; 0 stops the drive
-      search_yaw_rps: 0.0
-      arrive_frames: 5
-      commit_distance_m: 0.9
-      lost_frames: 5
-      # Detection drops single frames during the drive; keep the
-      # last forward speed, without turning, for this many misses (~0.2s at 30fps).
-      hold_lost_frames: 6
+      yaw_deadzone_rps: 0.0       # 转向角速度死区，弧度/秒；超出对准容限时修正至少达到此值；0 关闭（原 0.24）
+      # 以下三项只在 strict_arrival 下生效，避免频繁开关/反向的短脉冲指令让腿原地踏步：
+      # 转向迟滞：误差超过 yaw_start_tolerance 才开始转，回到 center_tolerance 内才停；
+      # 已到停车线时超出 center_tolerance 仍会修正；小于 center_tolerance 时按其处理，0 关闭。
+      yaw_start_tolerance: 0.08
+      coast_frames: 5            # 非锁定目标短暂丢失/缺帧时沿用上一指令的帧数，超过后停车；0 立即停
+      max_accel_mps2: 0.5        # 前进/后退加速上限，米/秒²；减速、停车立即执行；0 不限
+      max_yaw_accel_rps2: 2.0    # 转向加速上限，弧度/秒²；0 不限
+      # creep_forward_mps 为无深度时的慢速前进值；2D 模式仅作开关，0 禁止前后移动。
+      creep_forward_mps: 0.45  # 2D mode only uses it as an on/off flag; 0 stops the drive
+      search_yaw_rps: 0.0        # 丢失目标时的搜索转向角速度，弧度/秒；0 不转动
+      arrive_frames: 2           # 判定稳定到位所需的连续证据帧数
+      # 严格 2D：首次入带立即停；出带或跨过整带换向，须在同一侧连续观测后才恢复前后移动。
+      stop_line_restart_frames: 3 # 回带、换侧或缺帧重新计数；不放宽下蹲到位条件。1 恢复立即纠偏
+      strict_arrival: true       # 双向对准，过近时后退；丢球/缺帧不算到位，重新累计连续确认
+      max_reverse_mps: 0.26      # 严格模式后退限速，米/秒；不可低于 deadzone_mps
+      commit_distance_m: 0.9     # 仅非严格深度模式：近场丢失可判到位的最后深度上限，米
+      lost_frames: 5             # 非严格深度模式丢失判定帧数；巡线锁定目标丢失同样用此上限
+      # 连续看不到目标或相机无有效帧超过该时长即放弃靠近并返回，避免转向/路过误触发后原地死等 timeout_s；0 关闭。
+      lost_timeout_s: 2.0        # 丢球放弃超时，秒；与靠近总超时 timeout_s 解耦
       # 0.65 was tuned on the old forward D435i; on the wrist D405 at watch_joints
-      # it stopped ~1.3 m short. The feet cover the lower
+      # it stopped ~1.3 m short (run 20261009_120612). The feet cover the lower
       # corners below ~0.74, but the centre column stays clear to the bottom.
-      # watch_joints raised to [0,0.5,-0.5,0.6] aims further ahead, so
-      # 0.7 stopped too far; re-tune whenever watch_joints changes.
-      stop_bottom_ratio: 0.6  # stop when the bbox bottom reaches this fraction of frame height; null uses depth instead
-      edge_margin_px: 12
+      # 检测框底边对齐此图像高度比例；严格模式需落在上下容差内，null 改用深度模式。
+      # 原 D435i 的 0.65 在腕部 D405 上曾提前约 1.3 m 停车，不能直接跨相机照搬。
+      stop_bottom_ratio: 0.75  # target bbox-bottom height ratio; null uses depth instead
+      bottom_tolerance_ratio: 0.04 # 严格 2D 模式底边容差，占画面高度的比例；过远前进、过近后退
+      # 两侧分别覆盖上面的对称容差；省略或 null 时该侧沿用 bottom_tolerance_ratio。
+      bottom_far_tolerance_ratio: 0.06 # 偏远侧（底边比例较小）；下界 = 停车线 - 远侧容差
+      # 2026-11-26 实测：原 0.01（上界 0.76）时停车后惯性/原地踏步晃动让底边反复越过上界，
+      # 触发 -0.11 m/s 短促后退并清零到位计数，到位带内来回约 2 s 才确认。
+      bottom_near_tolerance_ratio: 0.04 # 偏近侧（底边比例较大）；上界 = 停车线 + 近侧容差，不保证无惯性超调
+      edge_margin_px: 12        # 停车线距图像底边至少保留的像素数
   posture:
-    # wait after the WF kneel success reply; the body only pitches once fully knelt.
-    # 3.5: reset + pitch 0.49 were acknowledged but the body never moved.
-    kneel_dwell_s: 6.0
-    # grasp: the arm stays parked for this wait before moving again; the WF stand
-    # levels the body pitch itself.
-    # 0.05: the arm then ignored joint commands for >3s after the WF stand;
-    # servoj answered fail_invalid_cmd until ~4.5s after the stand success reply.
-    stand_dwell_s: 2.0
-    # Sent after the kneel, preceded by a pitch reset: pitching before the kneel
-    # does not work, and without a reset a second-cycle 0.49 never moved.
-    body_pitch_rad: 0.49
-    pitch_reset_dwell_s: 1.0    # gap between the pitch reset and the pitch command
-    # No pitch feedback exists, so this wait alone keeps the grasp from starting
-    # while the body still pitches: 0.2 grasped mid-pitch.
-    pitch_dwell_s: 3.0      # 0.6 also worked in testing; raise it if the arm starts moving before the body settles
-    # Legacy height-step settings, no longer used by WF kneel/stand:
-    # squat_steps: 50
-    # squat_dwell_s: 0.05         # per-step settle time between request_base_height commands (0.10 also worked in testing; raise if steps get dropped / squat ends shallower)
+    # SF 平足：逐步调整高度，机械臂同步移到观察位。
+    squat_steps: 20             # 下蹲高度调节步数
+    # squat_dwell_s 为每次下蹲高度指令之间的稳定等待，秒。
+    squat_dwell_s: 0.10         # per-step settle time between request_base_height commands
+    stand_dwell_s: 0.10         # 站起时每步的稳定等待，秒
+    body_pitch_rad: 0.5         # 下蹲抓取时的身体俯仰角，弧度
+    # 机械臂在下蹲过程中同步移到观察位；默认蹲完即低头，机械臂到位后立即识球。
+    pitch_delay_s: 0.0          # 低头前额外等待，原为 0.5 秒
+    pitch_dwell_s: 0.0          # 低头后识球前额外等待，原为 0.667 秒
+    # 正常起身会自动恢复身体俯仰；仅在没有下蹲步数、需要单独复位俯仰时等待。
+    pitch_reset_dwell_s: 0.667
+    # WF 轮足：回包仅表示已接受，不能视为已到位。完全跪下后再清除上轮俯仰设定。
+    wf:
+      kneel_dwell_s: 6.0       # 3.5 s 时曾出现俯仰指令应答成功但身体未动
+      pitch_reset_dwell_s: 1.0
+      body_pitch_rad: 0.49
+      pitch_dwell_s: 3.0       # 等待俯仰稳定后才移动机械臂
+      stand_dwell_s: 2.0       # 确认收臂并发出站立请求后的稳定时间
+  # web_port=0 关闭调试网页；web_frames=false 只保留状态信息，不传输视频。
   web_port: 8888               # browser debug page; 0 disables it
+  # 网页默认只监听本机；显式设为 0.0.0.0 才开放到局域网（无认证/TLS，仅限可信网络）。
+  web_host: 127.0.0.1          # loopback only; 0.0.0.0 exposes the unauthenticated page to the LAN
   web_frames: true             # false keeps the status rows but stops the video
+  # Record the annotated streams to disk while the mission runs, so a failure
+  # can be reviewed without having screen-recorded it by hand. Written from a
+  # background thread with a bounded queue: frames are dropped rather than
+  # stalling the loop. Each view also gets a timestamps CSV.
+  web_record:
+    # 后台线程使用有界队列录制画面；队列满时丢帧，不阻塞控制循环，并另存时间戳 CSV。
+    enabled: false             # 是否启用运行录像
+    dir: "captures/runs"        # 录像输出目录
+    # watch/wrist/grasp_shot are the annotated page panels. raw and raw_wrist are
+    # the untouched camera frames, recorded but never shown: only those can be
+    # re-run through a detector or turned into training data.
+    # Empty records every page panel and no raw stream.
+    # watch/wrist/grasp_shot 为带标注的网页视图；raw/raw_wrist 为只录制、不展示的原图。
+    # 只有原图适合重新检测或制作训练数据；空列表表示录制所有网页视图，但不录原图。
+    views: ["watch", "wrist", "raw"]
+    fps: 15.0                  # 录像帧率，帧/秒
+    # queue 为写入队列最多缓存的帧数，超出后丢帧。
+    queue: 32                  # frames buffered before the writer starts dropping
 
+# 抓取位姿估计、机械臂运动和可选的闭环跟踪。
 grasp_pipeline:
   grasp:
-    move_duration_s: 1.0       # grasp interpolation time before speed_percent scaling
-    depth_quantile: 0.5
-    pregrasp_offset_m: 0.080
+    # move_duration_s 为 speed_percent 缩放前的插值时间，秒；原 0.667/1.3 向上取整到毫秒。
+    move_duration_s: 0.3    # grasp interpolation time before speed_percent scaling; ceil(0.667 / 1.3) to ms
+    depth_quantile: 0.5         # 目标有效深度的分位数，0..1；0.5 为中位数
+    pregrasp_offset_m: 0.080    # 预抓取点相对抓取点沿接近方向的回退距离，米
     # How far below the detected top surface to descend so the jaws straddle the
     # object. Was 0.125, which drove the TCP ~12.5cm below the surface: fine for
     # tall table-top objects, but floor objects sit ON the ground with no clearance
     # below, so that depth slammed the gripper into the floor. 0.04 straddled
-    # typical small targets (can/bag/foam_box); the current 0.0 stops at the detected surface.
+    # typical small targets (can/bag/foam_box); the current value is deeper.
     # Raise it if grasps close too high, lower it if the gripper hits the floor.
-    insertion_depth_m: 0.0
+    # 从检测到的顶面向下插入的深度，米；合爪过高时增大，夹爪碰地时减小。
+    # 历史值 0.125 曾导致地面抓取碰地；英文记录描述的是历史实验，当前值以此配置为准。
+    insertion_depth_m: 0.03
     # Hard safety floor for the grasp TCP Z in the base frame (grasp_z is clamped to
     # this in utils/transforms.py). Was -0.8 (0.8m below the base), so it never
     # engaged and gave zero floor protection. The floor sat at ~base z 0 here, so
@@ -242,61 +350,239 @@ grasp_pipeline:
     # Raise it if the gripper still touches down; lower it if it can't reach floor objects.
     # Base frame rides on the body, so this tracks posture: at squat_steps 20 +
     # pitch 0.5 a floor watermelon rind read base z -0.28 and -0.1 held the grasp
-    # 18 cm above it. Re-measure if the squat changes.
+    # 18 cm above it (log 20261009_122012). Re-measure if the squat changes.
+    # 抓取 TCP 的基座 Z 下限，米。基座随身体移动，不等同于固定世界地面高度。
+    # 实测 squat_steps=20、pitch=0.5 时地面目标 base z 约 -0.28；
+    # 下限 -0.1 曾使抓取点高出目标 18 cm。改变下蹲姿态后须重测，不能照搬旧值。
     min_base_z_m: -0.30
+    # 机械臂基座前向 X 最小距离，米；球或最终抓取 TCP 小于此值时跳过，不向外夹紧坐标。
+    # 不是相机深度或三维距离；含插入/类别偏移的最终位置也检查，跟踪中越界立即中止。
+    # 0.50 为操作员指定初值，须按本体/夹爪尺寸和当前姿态实测留余量；不替代完整防碰撞。
+    min_base_x_m: 0.45
+    # 蹲姿抓取 ROI：腕部相机在观察位选球时，上下左右各排除的画面比例，0 <= 值 < 1，
+    # 且 left+right、top+bottom 均须 < 1；全为 0 关闭。按抓取点（球心像素）判断，
+    # ROI 外的球标为无效并继续找其他球，不会因此终止拾取；网页 wrist 画面以青色框显示。
+    # 只作用于蹲下后的选球（grasp/route 的蹲姿拾取），不影响站立观察/靠近阶段的检测；
+    # tracking.enabled=true 时，跟踪接近中的重检测不受限，避免球在下降途中移出 ROI 而丢失。
+    # 与 detection.yolo.roi_side_margin_ratio（完整框须在左右 ROI 内）叠加，取更严者。
+    # 0.10 为未实测的初值，须在 dry-run 下看 wrist 画面调整。
+    roi:
+      left: 0.10
+      right: 0.10
+      top: 0.10
+      bottom: 0.10
+    # top_down=true 时 keep/align 才生效；其他朝向模式使工具 X 轴竖直朝下。
     top_down: true            # must be true for keep/align to apply; in any other mode it forces tool-X straight down (base -Z)
-    # The first align version (it re-solved ee_link +X) commanded an ee approach axis
-    # that pointed up/sideways (tool-forward ~[+0.61,-0.71,+0.34]) for far floor
-    # objects, so the wrist stalled ~45 deg short ("Target unreachable") and never
-    # descended. keep holds the reachable look-down observe orientation and descends
-    # in base Z instead; align now approaches along the real tool axis (ee_link +Y).
-    orientation_mode: align   # keep = hold current wrist + descend (manual align); align = auto-rotate jaws to object via hand-eye (approach = real tool axis ee_link +Y); vertical = force straight down
+    # align commanded an ee approach axis that pointed up/sideways (tool-forward
+    # ~[+0.61,-0.71,+0.34]) for far floor objects, so the wrist stalled ~45 deg
+    # short ("Target unreachable") and never descended. keep holds the reachable
+    # look-down observe orientation and descends in base Z instead.
+    # keep：保持腕部姿态并沿基座 Z 下降，需手动对齐；align：通过手眼标定自动对齐夹爪，
+    # 接近轴为 ee_link +Y；vertical：强制竖直朝下。align 在远处目标上曾出现不可达，需验证。
+    orientation_mode: keep    # keep = hold current wrist + descend (manual align); align = auto-rotate jaws to object via hand-eye (approach = real tool axis ee_link +Y); vertical = force straight down
+    # 若夹爪沿物体长轴而非短轴闭合，可用 gripper_open_flip 翻转对齐方向。
     gripper_open_flip: false  # set true if the jaws close across the object's long axis instead of the short one
-    # Closed-loop approach: keep detecting with the wrist camera while the arm moves
-    # and steer onto the latest position, so a rolling ball is followed.
+    # Default: solve once at observe, then grasp the fixed base-frame pose without
+    # re-detecting during arm motion, avoiding target switches between nearby balls.
+    # Optional closed-loop approach follows rolling balls using new wrist detections.
     # Orientation stays locked to the first solve; only the position is updated.
     tracking:
-      enabled: true
-      max_speed_m_s: 0.80        # TCP approach speed cap while tracking (0.60 also worked in testing: 688mm in 1.66s)
-      max_rot_speed_rad_s: 3.0   # wrist rotation rate toward the grasp orientation (2.0 also worked in testing)
+      # 默认观察位只求解一次，运动中不更新目标，避免切换到相邻球。
+      # 启用后用腕部检测闭环跟踪滚动目标，仅更新位置，朝向锁定为首次求解结果。
+      enabled: false
+      # max_speed_m_s 为 TCP 速度上限，米/秒；max_rot_speed_rad_s 为腕部角速度，弧度/秒。
+      # smoothing 越接近 1 平滑越强，0 直接跟随检测；goal_deadband_m 忽略小位移以防抖。
+      max_speed_m_s: 0.55      # TCP approach speed cap while tracking (0.12 verified OK)
+      max_rot_speed_rad_s: 2.925 # wrist rotation rate toward the grasp orientation (0.8 verified OK)
       smoothing: 0.6             # 0 = jump to every new detection, ->1 = heavier filtering
       goal_deadband_m: 0.008     # ignore goal changes smaller than this (detection noise -> shake)
+      # 距离小于 commit_dist_m 时以短程盲走完成最后接近。
+      # blind_commit_dist_m 内因过近超出 D405 视野时，可沿最后目标继续；
+      # 更远处丢失超过 lost_timeout_s 秒则中止。
       commit_dist_m: 0.05        # finish with a short blind move once this close
       blind_commit_dist_m: 0.12  # object out of view (too close for D405) within this -> commit to last goal
       lost_timeout_s: 1.0        # abort if lost this long farther than blind_commit_dist_m
-      timeout_s: 10.0
-      final_duration_s: 0.2      # last blind move, before speed_percent scaling (0.3 also worked in testing)
+      timeout_s: 10.0            # 跟踪阶段总超时，秒
+      # final_duration_s 为 speed_percent 缩放前的最后盲走时间，秒。
+      final_duration_s: 0.154    # last blind move, before speed_percent scaling; ceil(0.2 / 1.3) to ms
     # Per-object grasp geometry.
     # jaw_axis: short (default) = jaws close across the min-area-rect short edge;
     #           long = jaws close across the long edge instead.
     # offset_ratio: slide the grasp point along the long axis toward one short edge,
     #               0.0 = mask centre, 1.0 = that end of the object.
-    # edge: near = the short edge closest to the robot (smaller base x; camera depth
-    #       decides when no hand-eye transform is available), far = the other one.
-    class_grasp_point: {}
+    # edge: near = the short edge closest to the camera, far = the other one.
+    class_grasp_point:
+      # 按检测类别配置抓取位置。jaw_axis：short 沿外接矩形短边闭合，long 沿长边闭合。
+      # offset_ratio 沿长轴偏移，0 为中心、1 为端点；edge 选 near 靠相机端或 far 远端。
+      bag:
+        # 袋子沿长轴闭合，靠近机器人的短边为抓取点；夹袋口通常比夹袋身中部更稳。
+        # Jaws close along the long axis, seated at the short edge nearest the
+        # robot: a bag holds far better by its neck than across its wide middle.
+        jaw_axis: long
+        offset_ratio: 1.0
+        edge: near
     # Per-object grasp offset in the robot base frame, in meters: +x forward, +y left, +z up.
     # Keys are detector class names; "default" covers any class not listed. min_base_z_m still applies.
-    class_offset_m: {}
+    class_offset_m:
+      # 按类别叠加基座坐标偏移，米：+x 向前、+y 向左、+z 向上。
+      # 可用 default 设置未单列类别的偏移；min_base_z_m 限制仍然生效。
+      can:
+        x: 0.00
+        y: 0.0
+        z: 0.00
+      watermelon:
+        x: 0.00
+        y: 0.0
+        z: 0.00
 
-# Hardware-free demo (./run.sh demo, i.e. squat_grasp.py --sim). Only read with
-# --sim: the camera and robot switch to the simulated drivers in drivers/sim and
-# the keys under overrides are merged over this file. A real run ignores it.
+# Route pickup over ROS 2 navigation (`./run.sh route` / `route-start`). Each pick
+# reuses the mission: block above (targets, watch_joints, approach, posture, grasp).
+# 巡线拾取：使用开源 tron2-navigation-ros2（RoboSense + FAST-LIO 定位 + PCT + SCAN-Planner）；
+# 拾取阶段复用上方 mission 与 grasp_pipeline 设置。
+navigation:
+  web_port: 8899               # 巡线控制台端口
+  # 默认只允许本机浏览器访问；显式设为 0.0.0.0 才开放到局域网（无认证/TLS，仅限可信网络）。
+  web_host: 127.0.0.1          # loopback only; 0.0.0.0 exposes the unauthenticated page to the LAN
+  map_name: ""                 # 网页地图列表的默认选中项；留空则选第一张
+  # The stack runs with its own chassis bridge off; SCAN's /sdk_cmd_vel reaches the
+  # base only through this project's motion gate, after --allow-motion and web confirmation.
+  ros2:
+    # tron2-navigation-ros2 的检出目录（已按其 install.sh full-nx 编译，含两个 GPL 伴随仓库）。
+    navigation_root: "~/tron2-navigation-workspace/tron2-navigation-ros2"
+    ros_setup: "/opt/ros/humble/setup.bash"
+    system_python: "/usr/bin/python3"   # 桥接进程用系统 Python + ROS 2，不用本项目 conda 环境
+    domain_id: 26                # 与导航栈 ROS_DOMAIN_ID 一致
+    # 实时点云避障开关（SCAN 订阅障碍点云）。网页定位时可临时切换；切换会重启导航栈。
+    # false 时只沿路线跟随，不检测人员/杂物，导航栈强制线速度不超过 0.60 m/s。
+    obstacle_avoidance: true
+    # 纯视觉抓取和巡线共用此机型选择。auto 按底盘 accid（WF_/SF_）识别，也可指定 WF 或 SF。
+    robot_type: auto
+    profiles:
+      # 线速度上限同时限制网页路线速度；角速度沿用 LimX 导航默认 0.20 rad/s。
+      # base_yaw_offset_deg 是雷达/IMU 到机身的固定偏航，60 为 LimX TRON2 标定值。
+      WF:
+        max_linear_mps: 0.6
+        max_angular_rps: 0.2
+        max_reverse_mps: 0.0     # SCAN 若输出后退速度，按此上限截断；0 表示不倒车
+        allow_lateral: false      # 轮足底盘不横移
+        base_yaw_offset_deg: 60.0
+        stack_env: {}             # 额外传给 run_fast_lio_navigation_humble.sh 的环境变量
+      # SF 数值为保守初值；首次上 SF 机器人须低速核对方向、偏航与 SCAN 参数。
+      SF:
+        max_linear_mps: 0.4
+        max_angular_rps: 0.2
+        max_reverse_mps: 0.0
+        allow_lateral: true
+        base_yaw_offset_deg: 60.0
+        stack_env: {}
+    default_initial_pose: [0.0, 0.0, 0.0]  # 未在网页指定初始位姿时使用，[x, y, yaw]，地图坐标
+    goal_tolerance_m: 0.3        # 到达路线端点的距离容差，米
+    approach_threshold_m: 0.5    # 启动时离起点 A 超过此距离，先单独前往 A
+    rejoin_tolerance_m: 0.3      # 恢复后回到原线段的判定距离，米
+    path_step_m: 0.1             # 发给 SCAN 的参考路径点间距，米
+    path_z_offset_m: 0.0         # 参考路径高度 = 当前位姿 z + 此偏移，米
+    pose_timeout_s: 0.5          # 定位位姿超过此时间未更新，执行中的路线停止
+    # 位姿消息时间戳与 NX 时钟之差的上限，秒；雷达时钟未与 NX 同步导致位姿全被丢弃时可设 null（仍按接收时间判新鲜）。
+    pose_stamp_age_limit_s: 0.5
+    cmd_timeout_s: 0.3           # SCAN 速度输出超过此时间未更新，按零速处理
+    localization_timeout_s: 60   # 发出初始位姿后等待点云匹配成功的时间，秒
+    stack_startup_timeout_s: 60  # 导航栈话题就绪等待时间，秒
+    stack_stop_timeout_s: 30     # 正常停止导航栈的等待时间，秒
+    request_timeout_s: 5.0
+    # 任务租约须由监督器续期，心跳线程不能自行授权。
+    task_lease_timeout_s: 0.75  # task supervisor must renew; the heartbeat thread cannot authorize itself
+    # Browser refresh/disconnect does not end a healthy task. This affects only
+    # browser presence; navigation/SDK/camera watchdogs and task supervision remain.
+    # false 允许浏览器刷新/断开而不中止健康任务；导航/SDK/相机看门狗与任务监督仍有效。
+    browser_heartbeat_required: false
+    # map_catalog 为本项目地图目录（预览底图 + 定位 PCD/PCT 路径），由 ./run.sh nav-map 维护；
+    # route_directory 保存网页手绘路线。
+    map_catalog: "config/nav_maps"
+    preview_resolution_m: 0.05   # 新建图生成预览底图的分辨率，米/像素
+    route_directory: "config/drawn_routes"
+    handoff_timeout_s: 8.0     # 导航与拾取控制交接超时，秒
+    pickup_timeout_s: 600.0    # 单次拾取任务超时，秒
+  # Native route only. Keep the original route as the fixed reference even
+  # after multiple pickups; the limit is for the base CENTER, not its footprint.
+  route_pickup:
+    # 仅用于原生 route，始终以原始折线为参考；边界约束的是底盘中心，不是机器人外轮廓。
+    # 启用后覆盖 mission.target_priority 和蹲姿连抓：按底盘水平距离选最近球，全程锁定，逐球起身重排。
+    enabled: false              # 是否启用原路线走廊内的目标拾取
+    # half_width_m 为原路线两侧各自宽度，不得超过 1 m；stop_margin_m 为边界停车余量。
+    # prediction_s 只是软件预测时间，不是实测制动保证；目标关联有歧义时须停止。
+    half_width_m: 1.0       # each side of the original polyline; never exceed 1 m
+    stop_margin_m: 0.10    # stop predicted motion before the exact outer boundary
+    prediction_s: 0.75     # software horizon, not a measured physical braking guarantee
+    match_radius_m: 0.18   # fixed world-space target association; ambiguous matches stop
+    rescan_s: 1.0              # 重新扫描目标的时间窗口，秒
+    # suppression_s 仅在手画路线走廊拾取时暂时抑制刚尝试过的位置；全场扫描路线不冷却。
+    suppression_s: 15.0    # suppress just-attempted locations to avoid immediate repeat chasing
+    # Existing base-frame convention; calibrate if the arm base and localized
+    # body frame differ. [x,y,z,roll,pitch,yaw], meters/radians.
+    # 机械臂基座相对定位身体坐标系的变换：[x,y,z,roll,pitch,yaw]，米/弧度；不一致时须标定。
+    arm_base_in_body: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    # 每颗球单独完成靠近/下蹲/拾取/投放/站起，再重新排序；复用既有投放姿态和左右交替设置。
+    # Reuse mission.drop_joints and its side-selection settings.
+    # Each ball gets a separate approach/squat/pick/drop/stand, then re-rank.
+  # Whole-court scan (route console "全场扫描"): standing on the long side, raise the
+  # arm, project every ball onto the ground, plan one route through them all.
+  court_scan:
+    # 网页「全场扫描」：机器人站在球场长边定位成功后抬臂俯视全场，把每颗球的视线与地面求交得到地图坐标，
+    # 生成路线时机器人须在框内；规划路线与边界至少相隔 robot_radius_m，只规划框内可达球。
+    # 框仅用于初次规划。执行时参考路线找球：前往起点、往返、回线均持续看球，一帧见球即暂停。
+    # 停车后按有效深度就近锁定，不限制球在框内或距路线 1 m。请确保框外也可通行；定位过期仍停车。
+    # 捡空或失败后恢复路线，下一帧即可再次触发，无冷却。普通手画路线仍由 route_pickup.enabled 控制。
+    scan_joints: [0.0, +1.5750, -3.0250, +1.5820, +0.0, -0.0]          # 抬臂到最高的 6 个关节角，弧度；未配置时拒绝扫描
+    settle_s: 1.0              # 到位后等待机械臂稳定，秒
+    # 地面相对定位本体原点的高度（地图 z 方向），米，一般为负；须在站立姿态实测。
+    # 远处低角度视线对此极敏感：相机高 1.6 m 看 10 m 外的球，5 cm 误差约带来 0.3 m 水平误差。
+    ground_z_in_body_m: -0.72
+    max_range_m: 20.0          # 忽略水平距离更远的投影点，米
+    # 连续采集 frames 帧；merge_radius_m 内视为同一颗球，至少出现 min_hits 帧才保留。
+    frames: 10
+    min_hits: 5
+    merge_radius_m: 0.15
+    # 仅扫描时覆盖 detection：远处的球只有几个像素，imgsz 不应小于原图宽度；不裁边、不剔贴边。
+    conf_threshold: 0.3
+    imgsz: 1280
+    max_det: 100
+    end_at_start: false        # true：路线最后回到扫描位置
+    planner:
+      # 网页画的禁区取凸包后按此半径外扩；路径代价 = 路程 + 转角 × turn_cost_m_per_rad。
+      robot_radius_m: 0     # 底盘中心到外轮廓的最大距离，待实测
+      turn_cost_m_per_rad: 0.5
+
+# 无硬件演示（./run.sh demo，即 squat_grasp.py --sim）。只有 --sim 读取本节：
+# 相机与机器人切换到 drivers/sim 的模拟驱动，overrides 再覆盖下面的演示参数。
 sim:
-  seed: null                   # null = new ball positions every run; an integer repeats them
-  spawn_distance_m: [1.0, 1.6] # new balls appear this far ahead of the robot...
-  spawn_lateral_m: [-0.6, 0.6] # ...and this far to the side (+left)
-  # Third-person 3D view of the robot in the web console. Needs MuJoCo (in
-  # environment.yml) and downloads the TRON2 model on first use (~50 MB, see
-  # drivers/sim/model.py). Headless machines: set MUJOCO_GL=egl or osmesa.
+  seed: null                   # null 每次随机；整数可重复球位
+  spawn_distance_m: [1.0, 1.6]
+  spawn_lateral_m: [-0.6, 0.6]
+  cluster_size: [1, 3]         # 每组 1..3 颗，演示一次下蹲连续拾取
+  cluster_radius_m: 0.15
   view3d:
     enabled: true
-    hz: 15                     # render rate; without a GPU each frame can take ~1 s
+    model: SFYG_TRON2A         # SFYG_TRON2A（平足）或 WFYG_TRON2A（轮足）
+    hz: 15
     width: 640
     height: 480
   overrides:
+    robot:
+      tron2:
+        # v2 仿真腕部相机模型使用的下视观察关节角；仅演示模式覆盖。
+        observe_joints: [-0.046, 1.238, -1.931, 1.530, -0.023, 0.046]
+    grasp_pipeline:
+      grasp:
+        # v2 的仿真腕部相机/模型按 align 和表面抓取标定；仅演示模式覆盖。
+        orientation_mode: align
+        insertion_depth_m: 0.0
     mission:
-      posture:                 # the simulated body has nothing to settle, so wait less
-        kneel_dwell_s: 1.0
-        pitch_reset_dwell_s: 0.2
+      posture:
+        # 仿真机械臂到位比俯仰快；等机体低头稳定后再用腕部相机解算抓取。
         pitch_dwell_s: 1.0
-        stand_dwell_s: 1.0
+        # 模拟机体无需等待真实俯仰/跪下稳定。
+        wf:
+          kneel_dwell_s: 1.0
+          pitch_reset_dwell_s: 0.2
+          pitch_dwell_s: 1.0
+          stand_dwell_s: 1.0

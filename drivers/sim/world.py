@@ -15,7 +15,7 @@ at running the real mission code end to end, not at matching the real robot:
   camera   mounted on the TCP by HAND_EYE, i.e. the same eye-in-hand transform
            the mission loads from config/calibration/sim_d405/hand_eye.npz
 
-Body dimensions follow the WFYG_TRON2A model in limxdynamics/tron2-robot-description,
+Body dimensions follow the TRON2A models (SFYG/WFYG) in limxdynamics/tron2-robot-description,
 which drivers/sim/view3d.py renders when MuJoCo is installed.
 """
 
@@ -33,7 +33,7 @@ import numpy as np
 from utils.transforms import pose6d_to_mat4
 
 BALL_RADIUS_M = 0.033
-# From the WFYG_TRON2A model: torso (base_Link) -> arm base, and flange -> the
+# From the TRON2A models (the same in SFYG and WFYG): torso (base_Link) -> arm base, and flange -> the
 # point between the gripper fingertips (gripper_pick).
 TORSO_TO_ARM_BASE = np.array([[1.0, 0, 0, 0.01], [0, 1.0, 0, 0], [0, 0, 1.0, 0.2692], [0, 0, 0, 1.0]])
 TOOL_OFFSET = np.array([[1.0, 0, 0, 0], [0, 1.0, 0, 0], [0, 0, 1.0, 0.1354], [0, 0, 0, 1.0]])
@@ -53,11 +53,15 @@ TWIST_TIMEOUT_S = 0.2          # the base stops when commands go quiet, like the
 ARM_REACH_M = 0.75             # TCP farther than this from the arm base is unreachable
 GRASP_TOLERANCE_M = 0.05       # TCP within this of the ball centre closes on the ball
 
-# Torso posture targets: base_Link height above the floor and forward shift.
-# Standing keeps the knees slightly bent; kneeling folds the legs with the knees
-# on the floor. The mission adds the body pitch on top while kneeling.
+# Torso posture targets: base_Link height above the floor, forward shift and an
+# extra lean on top of the commanded body pitch. Standing keeps the knees slightly
+# bent. The low posture depends on the feet: wheel feet kneel with the knees on the
+# floor; sole feet squat like the robot in the LimX tennis demo, soles flat, knees
+# folded forward and up, hips sitting back and the body leaning further forward,
+# which keeps the balls in front of the feet within the arm's reach.
 STAND = {"height": 0.68, "forward": 0.0}
-KNEEL = {"height": 0.24, "forward": 0.1}
+KNEEL = {"name": "kneeling", "height": 0.24, "forward": 0.1, "pitch": 0.0}     # wheel feet
+SQUAT = {"name": "squatting", "height": 0.34, "forward": -0.05, "pitch": 0.3}  # sole feet
 POSTURE_RATE_M_S = 0.35
 PITCH_RATE_RAD_S = 0.6
 
@@ -78,11 +82,18 @@ class Ball:
     held: bool = False
 
 
+BALL_SPACING_M = 0.12          # minimum centre distance between balls of one cluster
+MAX_CLUSTER_BALLS = 6          # the 3D view has this many ball spheres
+
+
 @dataclass
 class SimWorld:
     seed: Optional[int] = None
     spawn_distance_m: tuple[float, float] = (1.0, 1.6)
     spawn_lateral_m: tuple[float, float] = (-0.6, 0.6)
+    cluster_size: tuple[int, int] = (1, 1)      # balls per cluster, min..max
+    cluster_radius_m: float = 0.15              # extra balls lie within this of the first
+    low_posture: dict = field(default_factory=lambda: dict(SQUAT))   # SQUAT (sole) or KNEEL (wheel)
     lock: threading.RLock = field(default_factory=threading.RLock)
 
     def __post_init__(self) -> None:
@@ -101,8 +112,14 @@ class SimWorld:
         self.lin_speed = 0.5
         self.rot_speed = 2.0
         self.gripper_open = True
+        # Joint moves follow a joint-space path, like the real arm: arm_q is the joint
+        # vector along it (None after a Cartesian command, when it is not known).
+        self.arm_q: Optional[np.ndarray] = None
+        self._joint_move: Optional[tuple] = None
         self.picked = 0
-        self.ball = Ball(self._spawn_point())
+        self.basket = {"L": 0, "R": 0}      # balls dropped into each flank basket
+        self.balls: list[Ball] = []
+        self._spawn_cluster()
         self._t = time.monotonic()
 
     # Time
@@ -124,13 +141,17 @@ class SimWorld:
             self.height += float(np.clip(self.goal_height - self.height, -POSTURE_RATE_M_S * dt, POSTURE_RATE_M_S * dt))
             self.forward += float(np.clip(self.goal_forward - self.forward, -POSTURE_RATE_M_S * dt, POSTURE_RATE_M_S * dt))
             self.pitch += float(np.clip(self.goal_pitch - self.pitch, -PITCH_RATE_RAD_S * dt, PITCH_RATE_RAD_S * dt))
-            delta = self.tcp_goal[:3, 3] - self.tcp[:3, 3]
-            dist = float(np.linalg.norm(delta))
-            if dist > 1e-9:
-                self.tcp[:3, 3] += delta * min(1.0, self.lin_speed * dt / dist)
-            self.tcp[:3, :3], _ = _rot_toward(self.tcp[:3, :3], self.tcp_goal[:3, :3], self.rot_speed * dt)
-            if self.ball.held:
-                self.ball.pos = self.tcp_world()[:3, 3].copy()
+            if self._joint_move is not None:
+                self._step_joint_move(now)
+            else:
+                delta = self.tcp_goal[:3, 3] - self.tcp[:3, 3]
+                dist = float(np.linalg.norm(delta))
+                if dist > 1e-9:
+                    self.tcp[:3, 3] += delta * min(1.0, self.lin_speed * dt / dist)
+                self.tcp[:3, :3], _ = _rot_toward(self.tcp[:3, :3], self.tcp_goal[:3, :3], self.rot_speed * dt)
+            held = self.held_ball()
+            if held is not None:
+                held.pos = self.tcp_world()[:3, 3].copy()
 
     # Frames
 
@@ -139,7 +160,10 @@ class SimWorld:
         with self.lock:
             x, y, yaw = self.base
             T = pose6d_to_mat4(x, y, 0.0, 0.0, 0.0, yaw)
-            return T @ pose6d_to_mat4(self.forward, 0.0, self.height, 0.0, self.pitch, 0.0)
+            # The sole-foot squat leans the body further forward than the commanded
+            # pitch, like the real robot reaching down in front of its feet.
+            lean = self.low_posture.get("pitch", 0.0) * self._low_fraction()
+            return T @ pose6d_to_mat4(self.forward, 0.0, self.height, 0.0, self.pitch + lean, 0.0)
 
     def base_world(self) -> np.ndarray:
         """T_base2world of the arm base, the frame the mission's poses are in."""
@@ -148,8 +172,11 @@ class SimWorld:
     def kneel_fraction(self) -> float:
         """0 standing .. 1 fully knelt, from the torso height."""
         with self.lock:
-            span = STAND["height"] - KNEEL["height"]
-            return float(np.clip((STAND["height"] - self.height) / span, 0.0, 1.0))
+            return self._low_fraction()
+
+    def _low_fraction(self) -> float:
+        span = STAND["height"] - self.low_posture["height"]
+        return float(np.clip((STAND["height"] - self.height) / span, 0.0, 1.0))
 
     def tcp_world(self) -> np.ndarray:
         with self.lock:
@@ -159,6 +186,43 @@ class SimWorld:
         return self.tcp_world() @ HAND_EYE
 
     # Arm
+
+    # Arm
+
+    def start_joint_move(self, fk: Any, q_from: np.ndarray, q_to: np.ndarray, duration: float) -> None:
+        """Move along the joint-space line q_from -> q_to over duration, with fk(q) the TCP.
+
+        q_from is the last commanded joint vector; if the TCP has moved since (a
+        Cartesian servo), the offset to fk(q_from) fades out along the move, so the
+        path starts where the arm is and keeps the joint-space shape.
+        """
+        with self.lock:
+            q0, q1 = np.asarray(q_from, float).copy(), np.asarray(q_to, float).copy()
+            corr = self.tcp @ np.linalg.inv(fk(q0))
+            self._joint_move = (fk, q0, q1, self._t, max(float(duration), 1e-3), corr)
+            self.tcp_goal = fk(q1)
+            self.arm_q = q0
+
+    def cancel_joint_move(self) -> None:
+        """A Cartesian command took over: the joint vector is no longer known."""
+        with self.lock:
+            self._joint_move = None
+            self.arm_q = None
+
+    def _step_joint_move(self, now: float) -> None:
+        fk, q0, q1, t0, dur, corr = self._joint_move
+        f = float(np.clip((now - t0) / dur, 0.0, 1.0))
+        s = 0.5 - 0.5 * math.cos(math.pi * f)               # smooth start and stop
+        q = q0 + (q1 - q0) * s
+        fade = np.eye(4)
+        fade[:3, :3] = cv2.Rodrigues(cv2.Rodrigues(corr[:3, :3])[0] * (1.0 - s))[0]
+        fade[:3, 3] = corr[:3, 3] * (1.0 - s)
+        self.tcp = fade @ fk(q)
+        self.arm_q = q
+        if f >= 1.0:
+            self.tcp = fk(q1)
+            self.tcp_goal = self.tcp.copy()
+            self._joint_move = None
 
     def arm_settled(self, tol_m: float = 1e-3, tol_rad: float = 1e-2) -> bool:
         with self.lock:
@@ -175,22 +239,61 @@ class SimWorld:
         return np.array([x + d * math.cos(yaw) - lat * math.sin(yaw),
                          y + d * math.sin(yaw) + lat * math.cos(yaw), BALL_RADIUS_M])
 
+    def _spawn_cluster(self) -> None:
+        """A new group of balls ahead of the robot: the first at the spawn point, the
+        others scattered within cluster_radius_m of it, never overlapping."""
+        lo, hi = (max(1, int(n)) for n in self.cluster_size)
+        count = min(int(self.rng.integers(lo, max(lo, hi) + 1)), MAX_CLUSTER_BALLS)
+        first = self._spawn_point()
+        balls = [Ball(first)]
+        for _ in range(200):
+            if len(balls) >= count:
+                break
+            r = self.cluster_radius_m * math.sqrt(self.rng.uniform(0.0, 1.0))
+            a = self.rng.uniform(0.0, 2.0 * math.pi)
+            p = first + np.array([r * math.cos(a), r * math.sin(a), 0.0])
+            if all(np.linalg.norm(p[:2] - b.pos[:2]) >= BALL_SPACING_M for b in balls):
+                balls.append(Ball(p))
+        self.balls = balls
+
+    def held_ball(self) -> Optional[Ball]:
+        with self.lock:
+            return next((b for b in self.balls if b.held), None)
+
+    @property
+    def ball(self) -> Ball:
+        """The held ball, else the floor ball nearest the TCP (single-ball callers)."""
+        with self.lock:
+            held = self.held_ball()
+            if held is not None:
+                return held
+            tcp = self.tcp_world()[:3, 3]
+            return min(self.balls, key=lambda b: float(np.linalg.norm(b.pos - tcp)))
+
     def try_grasp(self) -> bool:
         with self.lock:
             self.step()
             self.gripper_open = False
-            tcp = self.tcp_world()[:3, 3]
-            if not self.ball.held and np.linalg.norm(tcp - self.ball.pos) <= GRASP_TOLERANCE_M:
-                self.ball.held = True
-            return self.ball.held
+            if self.held_ball() is None:
+                tcp = self.tcp_world()[:3, 3]
+                near = [b for b in self.balls if np.linalg.norm(tcp - b.pos) <= GRASP_TOLERANCE_M]
+                if near:
+                    min(near, key=lambda b: float(np.linalg.norm(tcp - b.pos))).held = True
+            return self.held_ball() is not None
 
     def release(self) -> None:
-        """Open the jaws; a held ball goes into the basket and a new one appears."""
+        """Open the jaws; a held ball goes into the basket. Once the whole cluster
+        is picked, a new one appears ahead."""
         with self.lock:
             self.gripper_open = True
-            if self.ball.held:
+            held = self.held_ball()
+            if held is not None:
                 self.picked += 1
-                self.ball = Ball(self._spawn_point())
+                side = (np.linalg.inv(self.torso_world()) @ np.append(held.pos, 1.0))[1]
+                self.basket["L" if side >= 0 else "R"] += 1
+                self.balls = [b for b in self.balls if b is not held]
+                if not self.balls:
+                    self._spawn_cluster()
 
     # Top-down map for the web console
 
@@ -236,13 +339,14 @@ class SimWorld:
             cv2.circle(img, to_px(tcp), 5, (60, 60, 230), -1)
 
             ball_colour = (40, 210, 200)
-            cv2.circle(img, to_px(self.ball.pos), max(6, int(BALL_RADIUS_M * px_per_m)), ball_colour, -1)
+            for b in self.balls:
+                cv2.circle(img, to_px(b.pos), max(6, int(BALL_RADIUS_M * px_per_m)), ball_colour, -1)
 
-            posture = "kneeling" if self.kneeling else "standing"
+            posture = self.low_posture.get("name", "kneeling") if self.kneeling else "standing"
             lines = [
                 f"{posture}  pitch {math.degrees(self.pitch):+.0f} deg",
                 f"gripper {'open' if self.gripper_open else 'closed'}"
-                f"{'  holding ball' if self.ball.held else ''}",
+                f"{'  holding ball' if self.held_ball() is not None else ''}",
                 f"balls picked: {self.picked}",
             ]
             for i, text in enumerate(lines):
@@ -261,10 +365,14 @@ def get_world(cfg: Optional[dict[str, Any]] = None) -> SimWorld:
     with _WORLD_LOCK:
         if _WORLD is None:
             sim_cfg = (cfg or {}).get("sim") or {}
+            model = str(((sim_cfg.get("view3d") or {}).get("model")) or "SFYG_TRON2A")
             _WORLD = SimWorld(
+                low_posture=dict(KNEEL if model.startswith("WF") else SQUAT),
                 seed=sim_cfg.get("seed"),
                 spawn_distance_m=tuple(sim_cfg.get("spawn_distance_m", (1.0, 1.6))),
                 spawn_lateral_m=tuple(sim_cfg.get("spawn_lateral_m", (-0.6, 0.6))),
+                cluster_size=tuple(sim_cfg.get("cluster_size", (1, 1))),
+                cluster_radius_m=float(sim_cfg.get("cluster_radius_m", 0.15)),
             )
         return _WORLD
 

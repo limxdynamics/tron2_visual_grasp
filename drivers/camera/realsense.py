@@ -25,8 +25,12 @@ class RealsenseCamera(CameraDriver):
         calib_dir: Optional[str] = None,
         serial: Optional[str] = None,
         model: Optional[str] = None,
+        record_path: Optional[str] = None,
         auto_exposure: bool = True,
         exposure_us: Optional[float] = None,
+        auto_exposure_setpoint: Optional[int] = None,
+        auto_white_balance: Optional[bool] = None,
+        white_balance_k: Optional[float] = None,
     ) -> None:
         self._w = width
         self._h = height
@@ -34,11 +38,24 @@ class RealsenseCamera(CameraDriver):
         self._calib_dir = Path(calib_dir) if calib_dir else None
         self._serial = str(serial) if serial else None
         self._model = (model or "").lower()
+        self._record_path = str(record_path) if record_path else None
         self._auto_exposure = bool(auto_exposure)
         self._exposure_us = float(exposure_us) if exposure_us is not None else None
+        if auto_exposure_setpoint is not None and (
+            type(auto_exposure_setpoint) is not int or auto_exposure_setpoint <= 0
+        ):
+            raise ValueError("camera.auto_exposure_setpoint must be a positive integer or null")
+        self._auto_exposure_setpoint = auto_exposure_setpoint
+        if auto_white_balance is not None and type(auto_white_balance) is not bool:
+            raise ValueError("camera.auto_white_balance must be true, false or null")
+        self._auto_white_balance = auto_white_balance
+        self._white_balance_k = float(white_balance_k) if white_balance_k is not None else None
+        if auto_white_balance is False and self._white_balance_k is None:
+            raise ValueError("camera.white_balance_k is required when camera.auto_white_balance is false")
 
         self._pipeline = None
         self._align = None
+        self._recorder = None
         self._rs = None
         self._color_sensor = None
         self._depth_scale_mm: float = 1.0   # raw uint16 to mm
@@ -66,10 +83,15 @@ class RealsenseCamera(CameraDriver):
                 config.enable_device(serial)
             config.enable_stream(rs.stream.color, width, height, rs.format.bgr8, fps)
             config.enable_stream(rs.stream.depth, width, height, rs.format.z16, fps)
+            if self._record_path:
+                config.enable_record_to_file(self._record_path)
             try:
                 profile = pipeline.start(config)
                 self._pipeline = pipeline
                 self._align = rs.align(rs.stream.color)
+                if self._record_path:
+                    self._recorder = profile.get_device().as_recorder()
+                    self._recorder.pause()
                 self._w, self._h, self._fps = width, height, fps
                 self._reset_frame_failures()
                 break
@@ -104,29 +126,25 @@ class RealsenseCamera(CameraDriver):
         self._depth_scale_mm = ds * 1000.0
         self._rs = rs
         self._color_sensor = self._find_color_sensor(rs, dev)
-        exposure_status = self._configure_color_exposure()
+        try:
+            exposure_status = self._configure_color_exposure(dev)
+            white_balance_status = self._configure_white_balance()
+        except (RuntimeError, ValueError):
+            self.close()
+            raise
 
         self._D = self._load_distortion()
         print(f"[RealsenseCamera] Ready ({dev.get_info(rs.camera_info.name)} "
               f"SN={dev.get_info(rs.camera_info.serial_number)}, "
               f"{intr.width}x{intr.height}, depth_scale={ds:.6f} m/unit, "
-              f"exposure={exposure_status})")
+              f"exposure={exposure_status}, white_balance={white_balance_status})")
 
     def _resolve_serial(self, rs) -> Optional[str]:
         """Serial of the device to open, from camera.serial or camera.type."""
-        # Create devices one by one: a wedged unit (e.g. the robot's chest D435i
-        # failing set_xu with EPROTO) must not hide the healthy wrist camera.
-        device_list = rs.context().query_devices()
-        devices = []
-        for index in range(device_list.size()):
-            try:
-                device = device_list[index]
-                devices.append((
-                    device.get_info(rs.camera_info.name),
-                    device.get_info(rs.camera_info.serial_number),
-                ))
-            except RuntimeError as e:
-                print(f"[RealsenseCamera] Skipping unreadable RealSense device #{index}: {e}")
+        devices = [
+            (d.get_info(rs.camera_info.name), d.get_info(rs.camera_info.serial_number))
+            for d in rs.context().query_devices()
+        ]
         if self._serial:
             if not any(sn == self._serial for _, sn in devices):
                 raise RuntimeError(
@@ -159,7 +177,18 @@ class RealsenseCamera(CameraDriver):
             except Exception:
                 pass
             self._pipeline = None
+            self._recorder = None
             self._color_sensor = None
+
+    def resume_recording(self) -> None:
+        if self._recorder is None:
+            raise RuntimeError("RealSense recording is not configured")
+        self._recorder.resume()
+
+    def pause_recording(self) -> None:
+        if self._recorder is None:
+            raise RuntimeError("RealSense recording is not configured")
+        self._recorder.pause()
 
     # Frames
 
@@ -255,6 +284,47 @@ class RealsenseCamera(CameraDriver):
         sensor.set_option(option, value)
         self._exposure_us = value
 
+    # White balance
+
+    def get_white_balance_controls(self) -> Optional[dict]:
+        sensor = self._require_color_sensor()
+        kelvin = self._rs.option.white_balance
+        automatic = self._rs.option.enable_auto_white_balance
+        if not sensor.supports(kelvin) or not sensor.supports(automatic):
+            return None
+        limits = sensor.get_option_range(kelvin)
+        return {
+            "auto": bool(sensor.get_option(automatic)),
+            "value": float(sensor.get_option(kelvin)),
+            "min": float(limits.min), "max": float(limits.max),
+            "step": float(limits.step) or 1.0,
+        }
+
+    def set_auto_white_balance(self, enabled: bool) -> None:
+        sensor = self._require_color_sensor()
+        option = self._rs.option.enable_auto_white_balance
+        if not sensor.supports(option):
+            raise RuntimeError("RealSense color sensor does not support automatic white balance")
+        sensor.set_option(option, 1.0 if enabled else 0.0)
+        self._auto_white_balance = bool(enabled)
+
+    def set_white_balance_k(self, kelvin: float) -> None:
+        sensor = self._require_color_sensor()
+        option = self._rs.option.white_balance
+        if not sensor.supports(option):
+            raise RuntimeError("RealSense color sensor does not support manual white balance")
+        value = float(kelvin)
+        limits = sensor.get_option_range(option)
+        if not limits.min <= value <= limits.max:
+            raise ValueError(
+                f"white_balance_k={value:g} is outside the supported range "
+                f"{limits.min:g}..{limits.max:g} K"
+            )
+        # Like exposure, auto white balance keeps overriding a manual value.
+        self.set_auto_white_balance(False)
+        sensor.set_option(option, value)
+        self._white_balance_k = value
+
     # Internals
 
     def _find_color_sensor(self, rs, device):
@@ -276,14 +346,46 @@ class RealsenseCamera(CameraDriver):
             raise RuntimeError("Camera is not open")
         return self._color_sensor
 
-    def _configure_color_exposure(self) -> str:
+    def _configure_color_exposure(self, device) -> str:
         self.set_auto_exposure(self._auto_exposure)
         if self._auto_exposure:
+            target = self._auto_exposure_setpoint
+            if target is not None:
+                # D405 color shares the stereo sensor; this control does not
+                # adjust a separate RGB sensor on other RealSense models.
+                if not self._require_color_sensor().is_depth_sensor():
+                    raise RuntimeError(
+                        "camera.auto_exposure_setpoint requires color on the depth sensor"
+                    )
+                advanced = self._rs.rs400_advanced_mode(device)
+                if not advanced.is_enabled():
+                    raise RuntimeError(
+                        "camera.auto_exposure_setpoint requires enabled RealSense advanced mode; "
+                        "enable it separately while camera tasks are stopped"
+                    )
+                control = advanced.get_ae_control()
+                control.meanIntensitySetPoint = target
+                advanced.set_ae_control(control)
+                actual = advanced.get_ae_control().meanIntensitySetPoint
+                if actual != target:
+                    raise RuntimeError(
+                        f"RealSense auto exposure setpoint readback {actual} != requested {target}"
+                    )
+                return f"auto (setpoint={actual})"
             return "auto"
         if self._exposure_us is None:
             raise ValueError("camera.exposure_us is required when camera.auto_exposure is false")
         self.set_exposure_us(self._exposure_us)
         return f"manual {self._exposure_us:g} us"
+
+    def _configure_white_balance(self) -> str:
+        if self._auto_white_balance is None:
+            return "device default"
+        if self._auto_white_balance:
+            self.set_auto_white_balance(True)
+            return "auto"
+        self.set_white_balance_k(self._white_balance_k)
+        return f"manual {self._white_balance_k:g} K"
 
     def _load_distortion(self) -> np.ndarray:
         if self._calib_dir is not None:

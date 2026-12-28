@@ -8,6 +8,7 @@ pitch, observe pose, tracked grasp, park, release, stand.
 from __future__ import annotations
 
 import math
+import threading
 import time
 from typing import Any, Optional
 
@@ -17,7 +18,7 @@ import numpy as np
 from drivers.robot.base import RobotDriver
 from utils.transforms import pose6d_to_mat4
 
-from .world import ARM_REACH_M, KNEEL, STAND, TOOL_OFFSET, SimWorld
+from .world import ARM_REACH_M, STAND, TOOL_OFFSET, SimWorld
 
 
 def _finite(name: str, *values: Any) -> list[float]:
@@ -43,15 +44,29 @@ class SimTron2Driver(RobotDriver):
         self._q = self._park.copy()
         self._running = False
         self._fk_arm: Any = None
+        self._ticker_stop = threading.Event()
+        self._ticker: Optional[threading.Thread] = None
 
     # Lifecycle
 
-    def start(self) -> None:
+    def start(self, *, read_only: bool = False, require_posture: bool = False) -> None:
+        if self._running:
+            return
         with self._world.lock:
             self._world.tcp = self._fk(self._park)
             self._world.tcp_goal = self._world.tcp.copy()
+            self._world.arm_q = self._park.copy()
         self._running = True
+        # Advance the world in real time, as the hardware does during mission waits
+        # that do not call into the driver (e.g. the pitch settle dwell).
+        self._ticker_stop.clear()
+        self._ticker = threading.Thread(target=self._tick, name="sim-world-tick", daemon=True)
+        self._ticker.start()
         print("[SimTron2] Simulated TRON2 ready (no hardware)")
+
+    def _tick(self) -> None:
+        while not self._ticker_stop.wait(0.01):
+            self._world.step()
 
     def end(self, park: bool = True) -> None:
         if not self._running:
@@ -60,6 +75,10 @@ class SimTron2Driver(RobotDriver):
             self.move_park()
         self.set_base_twist(0.0, 0.0, 0.0)
         self._running = False
+        self._ticker_stop.set()
+        if self._ticker is not None:
+            self._ticker.join(timeout=1.0)
+            self._ticker = None
 
     @property
     def is_running(self) -> bool:
@@ -88,6 +107,7 @@ class SimTron2Driver(RobotDriver):
             ang = float(np.linalg.norm(cv2.Rodrigues(T_goal[:3, :3] @ w.tcp[:3, :3].T)[0]))
             t = max(float(duration), dist / 0.6, ang / 2.5, 0.05)
             w.lin_speed, w.rot_speed = max(dist / t, 1e-3), max(ang / t, 1e-3)
+            w.cancel_joint_move()
             w.tcp_goal = T_goal.copy()
         deadline = time.monotonic() + t + 2.0
         while time.monotonic() < deadline:
@@ -123,11 +143,13 @@ class SimTron2Driver(RobotDriver):
         with self._world.lock:
             self._world.step()
             self._world.lin_speed, self._world.rot_speed = v, w_rot
+            self._world.cancel_joint_move()
             self._world.tcp_goal = T
 
     def stop_servo(self) -> None:
         with self._world.lock:
             self._world.step()
+            self._world.cancel_joint_move()
             self._world.tcp_goal = self._world.tcp.copy()
 
     def get_tcp_pose(self) -> np.ndarray:
@@ -136,17 +158,33 @@ class SimTron2Driver(RobotDriver):
             self._world.step()
             return self._world.tcp.copy()
 
+    @property
+    def tcp_pose_api_available(self) -> bool:
+        return True
+
+    def get_joint_positions(self) -> np.ndarray | None:
+        self._ensure_running()
+        with self._world.lock:
+            return None if self._world.arm_q is None else self._world.arm_q.copy()
+
     def move_joints(self, q_target: Any, duration: float = 0.0) -> bool:
         self._ensure_running()
         q = np.asarray(q_target, float).reshape(-1)
         if q.size != 6 or not np.all(np.isfinite(q)):
             raise ValueError(f"move_joints needs 6 finite joint angles, got {q_target}")
-        t = max(float(duration), float(np.max(np.abs(q - self._q))) / max(self._joint_speed, 1e-3))
-        self._world.arm_q_hint = q.copy()          # lets the 3D view keep the same IK branch
-        ok = self._move_tcp(self._fk(q), t)
-        if ok:
-            self._q = q.copy()
-        return ok
+        t = max(float(duration), float(np.max(np.abs(q - self._q))) / max(self._joint_speed, 1e-3), 0.05)
+        w = self._world
+        with w.lock:
+            w.step()
+            w.start_joint_move(self._fk, self._q, q, t)    # a joint-space path, like the real arm
+        deadline = time.monotonic() + t + 2.0
+        while time.monotonic() < deadline:
+            time.sleep(0.01)
+            w.step()
+            if w._joint_move is None:
+                self._q = q.copy()
+                return True
+        return False
 
     def move_ready(self, ready_cfg: dict[str, Any]) -> bool:
         # Like Tron2Driver: the observe joints, with duration as a minimum.
@@ -169,6 +207,34 @@ class SimTron2Driver(RobotDriver):
             self._world.twist = np.array([np.clip(x, -lin, lin), np.clip(y, -lin, lin), np.clip(yaw, -rot, rot)])
             self._world.twist_t = time.monotonic()
 
+    @property
+    def chassis_type(self) -> str:
+        """The simulated sole-foot body steps its height; the wheel-foot body kneels."""
+        return "WF" if self._world.low_posture.get("name") == "kneeling" else "SF"
+
+    @property
+    def uses_kneel_posture(self) -> bool:
+        return self.chassis_type == "WF"
+
+    def adjust_base_height(self, direction: int) -> None:
+        """Move one sole-foot height step toward the configured low posture or stand."""
+        self._ensure_running()
+        if direction not in (-1, 1):
+            raise ValueError("base height direction must be -1 or 1")
+        w = self._world
+        with w.lock:
+            w.step()
+            low = float(w.low_posture["height"])
+            step = (STAND["height"] - low) / 20.0
+            goal = float(np.clip(w.goal_height + direction * step, low, STAND["height"]))
+            if abs(goal - low) < step * 0.25:
+                goal = low
+            if abs(goal - STAND["height"]) < step * 0.25:
+                goal = STAND["height"]
+                w.goal_pitch = 0.0              # standing levels the body again
+            w.goal_height = goal
+            w.kneeling = goal < STAND["height"] - 1e-6
+
     def _posture(self, target: dict[str, float], kneeling: bool) -> None:
         self._ensure_running()
         with self._world.lock:
@@ -180,7 +246,7 @@ class SimTron2Driver(RobotDriver):
 
     def kneel(self) -> None:
         print("[SimTron2] Kneel")
-        self._posture(KNEEL, True)
+        self._posture(self._world.low_posture, True)
 
     def stand(self) -> None:
         print("[SimTron2] Stand")
@@ -215,6 +281,10 @@ class SimTron2Driver(RobotDriver):
         self._ensure_running()
         self._world.release()
         time.sleep(0.15)
+
+    def is_holding_object(self) -> Optional[bool]:
+        self._ensure_running()
+        return self._world.held_ball() is not None
 
     # Web console
 

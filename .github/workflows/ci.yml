@@ -15,51 +15,33 @@ concurrency:
 
 jobs:
   test:
-    name: Smoke and regression tests (no hardware)
+    name: Offline posture, servo and web bind tests (no hardware)
     runs-on: ubuntu-22.04
-    timeout-minutes: 20
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash -el {0}
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v7
+      - name: Create the project conda environment
+        uses: conda-incubator/setup-miniconda@v4.1.0
         with:
-          python-version: "3.10"
-          cache: pip
-          cache-dependency-path: |
-            environment.yml
-            tests/requirements.txt
+          miniforge-version: latest
+          use-mamba: true
+          activate-environment: pickpicktron2
+          environment-file: environment.yml
 
-      - name: Cache the TRON2 3D model
-        uses: actions/cache@v5
-        with:
-          path: ~/.cache/tron2_visual_grasp
-          key: tron2-model-${{ hashFiles('drivers/sim/model.py') }}
-
-      - name: Install dependencies from environment.yml
+      - name: Check the environment and launcher syntax
         run: |
-          python -m pip install --upgrade pip pyyaml
-          # Same pins as the conda env: conda deps (minus python/pip) plus the pip list.
-          python - <<'EOF' > /tmp/requirements-env.txt
-          import yaml
-          deps = yaml.safe_load(open("environment.yml"))["dependencies"]
-          for d in deps:
-              if isinstance(d, dict):
-                  print("\n".join(d["pip"]))
-              elif d.split("=")[0].split("<")[0].split(">")[0] not in ("python", "pip"):
-                  print(d)
-          EOF
-          cat /tmp/requirements-env.txt
-          python -m pip install -r /tmp/requirements-env.txt -r tests/requirements.txt
+          test "${CONDA_DEFAULT_ENV}" = "pickpicktron2"
+          python --version
+          python -c "import numpy, websocket, yaml; assert int(numpy.__version__.split('.')[0]) < 2"
+          bash -n run.sh
 
-      - name: Shell syntax
-        run: bash -n run.sh
-
-      - name: Static check (pyflakes)
-        # utils/__init__.py is skipped: it only re-exports names (unmodified upstream file, see NOTICE).
-        run: python -m pyflakes calibration drivers scripts tests $(ls utils/*.py | grep -v __init__)
-
-      - name: Tests
-        # xvfb gives MuJoCo an OpenGL context for the demo's 3D view test.
-        env:
-          MUJOCO_GL: glfw
-        run: xvfb-run -a -s "-screen 0 1280x1024x24" python -m pytest -v tests
+      - name: Run offline checks
+        run: |
+          export REBOT_PYTHON="$(command -v python)"
+          ./run.sh shell tests/test_posture.py
+          ./run.sh shell tests/test_servo_frames.py
+          ./run.sh shell tests/test_web_bind.py

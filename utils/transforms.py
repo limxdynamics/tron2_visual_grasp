@@ -1,5 +1,5 @@
 """Coordinate transform utilities."""
-from typing import Optional
+from typing import Optional, Sequence
 
 import numpy as np
 
@@ -67,6 +67,32 @@ def pose6d_to_mat4(x, y, z, rx, ry, rz, degrees=False) -> np.ndarray:
 
     # Intrinsic ZYX rotation: R = Rz @ Ry @ Rx.
     R = Rz @ Ry @ Rx
+
+    T = np.eye(4, dtype=np.float64)
+    T[:3, :3] = R
+    T[:3,  3] = [x, y, z]
+    return T
+
+
+def quat_to_mat4(x, y, z, qx, qy, qz, qw) -> np.ndarray:
+    """
+    Convert translation and quaternion to a 4x4 homogeneous transform.
+
+    Args:
+        x, y, z: translation in meters.
+        qx, qy, qz, qw: Hamilton quaternion.
+
+    Returns:
+        T: (4, 4) numpy array
+    """
+    norm = np.sqrt(qx**2 + qy**2 + qz**2 + qw**2)
+    qx, qy, qz, qw = qx / norm, qy / norm, qz / norm, qw / norm
+
+    R = np.array([
+        [1 - 2*(qy**2 + qz**2),   2*(qx*qy - qz*qw),   2*(qx*qz + qy*qw)],
+        [  2*(qx*qy + qz*qw), 1 - 2*(qx**2 + qz**2),   2*(qy*qz - qx*qw)],
+        [  2*(qx*qz - qy*qw),     2*(qy*qz + qx*qw), 1 - 2*(qx**2 + qy**2)],
+    ], dtype=np.float64)
 
     T = np.eye(4, dtype=np.float64)
     T[:3, :3] = R
@@ -194,7 +220,7 @@ def _keep_orientation_grasp(
 
     ``insertion_depth_m`` drops the grasp this far below the detected surface so
     the jaws actually straddle the object; ``min_base_z_m`` floors the grasp Z to
-    keep the gripper off the ground."""
+    keep the gripper off the table."""
     T_cam2base = np.asarray(T_cam2base, dtype=np.float64)
     p_cam = np.asarray(position_cam, dtype=np.float64).reshape(3)
     position_base = (T_cam2base @ np.array([p_cam[0], p_cam[1], p_cam[2], 1.0]))[:3]
@@ -234,9 +260,8 @@ def _auto_align_grasp(
 
     ``hand_eye_rotation`` is R_cam2gripper (== camera frame in ee_link), so the
     commanded ee_link pose is ``R_ee = D @ hand_eye_rotation.T`` where ``D`` is
-    the desired camera frame in base (x = jaw opening, z = approach). ``open_flip``
-    swaps the assumed gripper opening axis by 90 deg if the jaws come out across
-    the wrong object axis.
+    the desired gripper frame in base. ``open_flip`` swaps the assumed gripper
+    opening axis by 90 deg if the jaws come out across the wrong object axis.
     """
     T_cam2base = np.asarray(T_cam2base, dtype=np.float64)
     R_cb = T_cam2base[:3, :3]
@@ -328,6 +353,24 @@ def offset_pose6d(
     return (x + float(offset_m[0]), y + float(offset_m[1]), z, rx, ry, rz)
 
 
+def grasp_clearance_reason(
+    position_base: Sequence[float] | np.ndarray,
+    min_base_x_m: Optional[float],
+) -> Optional[str]:
+    """Reject points behind the configured arm-base forward clearance plane."""
+    if min_base_x_m is None:
+        return None
+    minimum = float(min_base_x_m)
+    if not np.isfinite(minimum) or minimum < 0.0:
+        raise ValueError("grasp.min_base_x_m must be finite and non-negative, or null")
+    if not np.all(np.isfinite(position_base)):
+        return "unsafe grasp: non-finite base position"
+    x = float(position_base[0])
+    if x < minimum:
+        return f"unsafe grasp: base x={x:.3f}m < min_base_x_m={minimum:.3f}m"
+    return None
+
+
 def transform_grasp_pose_to_base(
     position_cam: np.ndarray,
     tcp_rotation_cam: np.ndarray,
@@ -358,8 +401,5 @@ def transform_grasp_pose_to_base(
         position_cam, tcp_rotation_cam, T_cam2base, top_down=top_down,
     )
     T_grasp_base = _offset_along_tool_x(T_grasp_base, -insertion_depth_m)
-    if min_base_z_m is not None:
-        T_grasp_base[2, 3] = max(float(T_grasp_base[2, 3]), float(min_base_z_m))
     T_pregrasp_base = _offset_along_tool_x(T_grasp_base, pregrasp_offset_m)
     return mat4_to_pose6d(T_grasp_base), mat4_to_pose6d(T_pregrasp_base)
-

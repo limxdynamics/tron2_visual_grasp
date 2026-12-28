@@ -1,5 +1,5 @@
 """
-Tennis ball detection preview with depth.
+3D object detection preview.
 
 Keys:
   Left click: sample depth at a pixel.
@@ -23,8 +23,8 @@ if PROJECT_ROOT_STR not in sys.path:
 
 from drivers.camera import make_camera
 from utils.camera_utils import load_config
-from utils.ordinary_grasp import get_depth_mm
-from utils.detection import detect_objects, load_detector
+from utils.grasp_geometry import get_depth_mm
+from utils.yolo_utils import detect_objects, load_yolo
 
 # ==========================================
 # Mouse state
@@ -32,6 +32,7 @@ from utils.detection import detect_objects, load_detector
 clicked_point = {"u": -1, "v": -1}
 
 def mouse_callback(event, x, y, flags, param):
+    global clicked_point
     if event == cv2.EVENT_LBUTTONDOWN:
         clicked_point["u"] = x
         clicked_point["v"] = y
@@ -47,8 +48,8 @@ def main():
 
     cam_type = cfg.get("camera", {}).get("type", "").lower()
 
-    print("=== Init detector ===")
-    model, detector_opts = load_detector(cfg)
+    print(f"=== Init detector ===")
+    model, detector_opts = load_yolo(cfg)
     device = str(detector_opts.get("device", "cpu"))
     model_name = str(detector_opts.get("model_name", "detector"))
     print(f"Detector ready on {device.upper()}: {detector_opts.get('model_name')}")
@@ -83,9 +84,10 @@ def main():
             if color_image is None:
                 continue
 
-            # detect_objects() parses the detector's OBB-style results into
-            # Detection records with clipped pixel boxes.
+            # Shared helper reads OBB (result.obb) or box models uniformly; the
+            # OBB model leaves result.boxes = None, which the old loop crashed on.
             _, detections = detect_objects(model, color_image, detector_opts)
+            color_image = model.draw_roi(color_image)
 
             for det in detections:
                 x1, y1, x2, y2 = det.bbox_xyxy

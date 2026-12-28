@@ -8,10 +8,7 @@ from typing import Any, Optional
 import numpy as np
 import yaml
 
-try:
-    from .transforms import pose6d_to_mat4
-except ImportError:
-    from utils.transforms import pose6d_to_mat4
+from .transforms import pose6d_to_mat4
 
 
 def load_config(path: str | Path) -> dict[str, Any]:

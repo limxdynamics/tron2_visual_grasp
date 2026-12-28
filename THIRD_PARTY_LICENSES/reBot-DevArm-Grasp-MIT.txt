@@ -1,0 +1,73 @@
+reBot-DevArm-Grasp — third-party license notice
+===============================================
+
+Upstream project: reBot-DevArm-Grasp (Seeed-Projects)
+Source:           https://github.com/Seeed-Projects/reBot-DevArm-Grasp
+Revision used:    547faa08e5161af996892497c0aaa788401454fc (2026-07-03)
+Declared license: MIT
+Copyright notice: Copyright (c) 2026 Seeed-Projects
+
+Upstream evidence recorded 2026-12-28
+--------------------------------------
+
+- At the revision above, README.md links to ./LICENSE and displays the badge
+  "License: MIT". Its front matter lists YinHaizhou as documentation author,
+  but the README contains no explicit copyright line or year.
+- No LICENSE file is present at that revision, and GitHub's repository
+  license field is null.
+- When checked, the upstream repository had only the main branch, no tags,
+  and no reachable commit adding LICENSE, LICENSE.md, COPYING or NOTICE.
+  The same was true of its then-current main branch.
+- The project is published by the Seeed-Projects organization. The copyright
+  line below follows the form used by official MIT repositories in that
+  organization, for example:
+    https://github.com/Seeed-Projects/reComputer-RK-LLM/blob/main/LICENSE
+    https://github.com/Seeed-Projects/reComputer-Jetson-for-Beginners/blob/main/LICENSE
+  This notice records the MIT terms and attribution adopted for distribution;
+  it is not a LICENSE file supplied by the upstream repository.
+
+Files in this repository covered by the upstream MIT grant
+----------------------------------------------------------
+
+Copied from upstream without changes:
+
+  aruco100x100.pdf
+  utils/__init__.py
+  utils/common_utils.py
+
+Derived from upstream and modified by LimX Dynamics:
+
+  calibration/aruco_pose.py
+  calibration/hand_eye.py
+  drivers/camera/__init__.py
+  drivers/camera/base.py
+  drivers/camera/realsense.py
+  scripts/object_detection.py
+  utils/camera_utils.py
+  utils/ordinary_grasp.py
+  utils/transforms.py
+
+MIT License text
+----------------
+
+MIT License
+
+Copyright (c) 2026 Seeed-Projects
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

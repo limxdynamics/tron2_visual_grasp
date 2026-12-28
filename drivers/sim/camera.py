@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import time
-from typing import Optional, Tuple
+from typing import Any, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -69,10 +69,12 @@ class SimCamera(CameraDriver):
         with self._world.lock:
             self._world.step()
             T = self._world.camera_world()
-            ball = self._world.ball.pos.copy()
-        return self.render(T, ball)
+            balls = [b.pos.copy() for b in self._world.balls]
+        return self.render(T, balls)
 
-    def render(self, T_cam2world: np.ndarray, ball_center: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    def render(self, T_cam2world: np.ndarray, balls: Any) -> tuple[np.ndarray, np.ndarray]:
+        """BGR + depth (mm) for a camera pose and ball centres (one (3,) array or a list)."""
+        balls = [np.asarray(b, float) for b in (balls if isinstance(balls, (list, tuple)) else [balls])]
         R, c = T_cam2world[:3, :3].astype(np.float32), T_cam2world[:3, 3].astype(np.float32)
 
         # Floor z = 0 at quarter resolution, then upscaled: grey with a 0.5 m checker
@@ -86,9 +88,10 @@ class SimCamera(CameraDriver):
         py = c[1] + t_floor * ds[..., 1]
         checker = ((np.floor(px * 2.0) + np.floor(py * 2.0)) % 2.0).astype(np.float32)
         shade = 105.0 + 22.0 * checker
-        r2 = (px - ball_center[0]) ** 2 + (py - ball_center[1]) ** 2
-        shadow_r = BALL_RADIUS_M * (1.4 + 4.0 * max(0.0, ball_center[2] - BALL_RADIUS_M))
-        shade *= 1.0 - 0.45 * np.exp(-r2 / (shadow_r ** 2))
+        for ball_center in balls:
+            r2 = (px - ball_center[0]) ** 2 + (py - ball_center[1]) ** 2
+            shadow_r = BALL_RADIUS_M * (1.4 + 4.0 * max(0.0, ball_center[2] - BALL_RADIUS_M))
+            shade *= 1.0 - 0.45 * np.exp(-r2 / (shadow_r ** 2))
         haze = np.clip((t_floor - 2.5) / 6.0, 0.0, 0.6)          # fade toward the horizon
         shade = np.where(floor, shade * (1.0 - haze) + 150.0 * haze, 160.0)
         with np.errstate(divide="ignore"):
@@ -102,8 +105,10 @@ class SimCamera(CameraDriver):
         depth_mm = (depth_m * 1000.0).astype(np.uint16)
         bgr = cv2.cvtColor(shade, cv2.COLOR_GRAY2BGR)
 
-        # Ball: exact sphere intersection at full resolution inside its projected box.
-        self._draw_ball(T_cam2world, R, c, ball_center, depth_mm, bgr)
+        # Balls: exact sphere intersection at full resolution inside each projected box;
+        # the depth test inside keeps nearer balls in front.
+        for ball_center in balls:
+            self._draw_ball(T_cam2world, R, c, ball_center, depth_mm, bgr)
 
         bgr = cv2.subtract(cv2.add(bgr, self._grain_up), self._grain_down)
         depth_mm[depth_mm < int(_MIN_DEPTH_M * 1000)] = 0

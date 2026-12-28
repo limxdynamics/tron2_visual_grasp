@@ -1,301 +1,713 @@
-<p align="center">
-  <img src="docs/media/banner.png" alt="TRON2 Visual Grasping: TRON2 kneels and reaches for a tennis ball (rendered from the demo simulation)" width="100%">
-</p>
-
-<h1 align="center">TRON2 Visual Grasping</h1>
+# TRON2 Tennis Ball Pickup
 
 <p align="center">
-  <b>See it, walk up to it, kneel, and pick it up.</b><br>
-  Vision-guided mobile grasping for the LimX Dynamics TRON2, running entirely on the CPU.
+  <img src="docs/media/banner_yolo.png" alt="TRON2 visual grasping: TRON2 reaches for a tennis ball with a wrist camera" width="100%">
 </p>
-
-<p align="center">
-  <a href="https://github.com/limxdynamics/tron2_visual_grasp/actions/workflows/ci.yml"><img src="https://github.com/limxdynamics/tron2_visual_grasp/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/License-Apache--2.0-blue.svg" alt="License: Apache-2.0">
-  <img src="https://img.shields.io/badge/Python-3.10-3776AB.svg?logo=python&logoColor=white" alt="Python 3.10">
-  <img src="https://img.shields.io/badge/Platform-Ubuntu%2022.04%20%7C%20Jetson-E95420.svg?logo=ubuntu&logoColor=white" alt="Ubuntu 22.04 | Jetson">
-  <img src="https://img.shields.io/badge/Robot-LimX%20TRON2-black.svg" alt="Robot: LimX TRON2">
-  <img src="https://img.shields.io/badge/GPU-not%20required-success.svg" alt="GPU not required">
-  <a href="https://github.com/limxdynamics/limxdynamics/blob/main/doc/wechat_qr.png"><img src="https://img.shields.io/badge/WeChat-Developer%20Community-07C160?logo=wechat&logoColor=white" alt="WeChat Community"></a>
-</p>
-<p align="center"><sub>For partnership and procurement inquiries, contact <a href="mailto:opensource@limxdynamics.com">opensource@limxdynamics.com</a></sub></p>
 
 <p align="center">
   <a href="./README_zh.md">简体中文</a> | <a href="./README.md">English</a>
 </p>
 
-<p align="center">
-  <img src="docs/media/demo.gif" alt="TRON2 spots a tennis ball, drives up, kneels and picks it up (simulation)" width="800">
-  <br><sub>One full pick cycle in the hardware-free demo (<code>./run.sh demo</code>), simulated with the official TRON2 model.</sub>
-</p>
+Autonomous tennis ball pickup for the TRON2 robot. A wrist RealSense D405 finds balls with
+an Ultralytics YOLO model, the robot visual-servos up to the ball, squats, then picks and
+drops nearby balls while crouched before standing up. The route mode (`route`) follows a
+web-drawn route with the LimX open-source ROS 2 navigation stack and pauses to pick up
+balls it finds along the way.
 
-> **Part of the TRON2 open-source ecosystem.** Where to start and the other TRON2 repositories: [TRON2 quick start](https://github.com/limxdynamics/limxdynamics/blob/main/doc/quickstart.md#tron2).
-
-TRON2 watches the floor with its wrist RealSense D405, drives itself up to the target, kneels,
-locks the grasp onto the object with the same camera, drops it off, stands back up, and goes
-back to watching for the next one. The first built-in target is the **tennis ball**; more object types
-are on the way.
-
-## Highlights
-
-- **End-to-end mobile pick, on a loop**: watch → visual-servo approach → kneel → wrist-camera grasp → drop → stand up → repeat.
-- **No GPU, no neural network**: the detector is pure OpenCV (HSV colour + round-contour filtering), so it runs on a laptop or a Jetson CPU with zero model downloads.
-- **Closed-loop grasping**: the wrist camera keeps detecting while the arm moves and steers onto the latest position, so a ball that rolls a little is still caught.
-- **One-command hand-eye calibration**: the arm walks through 26 poses around an ArUco marker on its own, solves, and a second command verifies the result.
-- **Live web console**: camera streams, mission status, a Stop button and live detector tuning in the browser.
-- **Hardware behind clean interfaces**: robot and camera drivers sit behind one contract each; TRON2 and an AgileX PiperX arm are supported today.
-
-## Quick start
-
-### Try it without a robot
-
-No TRON2 or camera needed: the demo runs the real mission code on a simulated robot and wrist camera.
-
-```bash
-git clone https://github.com/limxdynamics/tron2_visual_grasp.git
-cd tron2_visual_grasp
-conda env create -f environment.yml    # creates the 'tron2_visual_grasp' env
-./run.sh demo                          # then open http://localhost:8888/
-```
-
-Open `http://localhost:8888/`: the simulated TRON2 spots a ball, drives up, kneels, picks it up and goes after the next one until you press **Stop** or Ctrl+C (`--cycles 3` stops after three). See [Simulation demo](#simulation-demo-demo) for what is simulated.
-
-`run.sh` finds the `tron2_visual_grasp` env through `conda info --base`; set `TVG_PYTHON=/path/to/python` to use another interpreter.
-
-### On the robot
-
-> [!WARNING]
-> Most commands move the robot **as soon as they connect**. Read [Safety](#safety) first.
-
-```bash
-./run.sh pose       # 1. robot is reachable (read-only)
-./run.sh detect     # 2. balls are detected reliably (robot stays still)
-./run.sh calib      # 3. hand-eye calibration (required once)
-./run.sh dry-run    # 4. grasp point looks right (robot stays still)
-./run.sh grasp      # 5. the real thing
-```
-
-## How it works
+This release has been verified on a real robot.
 
 <p align="center">
-  <img src="docs/media/mission_en.png" alt="One cycle of the grasp mission: watch, approach, kneel and pitch, track and grasp, drop and stand, then repeat" width="100%">
+  <img src="docs/media/demo.gif" alt="Recorded example of TRON2 picking up several tennis balls in the simulation demo" width="800">
+  <br><sub>Hardware-free simulation: run the same mission with <code>./run.sh demo</code>.</sub>
 </p>
 
-Watch → visual-servo approach → kneel and pitch the body → grasp with the wrist camera while tracking the ball → drop, stand up, repeat. Depth plus the hand-eye calibration give the grasp pose in the robot base frame ([details](#grasp-mission-grasp)).
-
-## Related LimX Dynamics projects
-
-| Project | What it is |
-|---------|------------|
-| [tron2_env](https://github.com/limxdynamics/tron2_env) | Gym-style TRON2 runtime: WebSocket transport, motion control, multi-camera observation |
-| [tron2_openpi](https://github.com/limxdynamics/tron2_openpi) | OpenPI (π0.5) policy serving and fine-tuning for TRON2 manipulation |
-| [TRON2_YG_LAB](https://github.com/limxdynamics/TRON2_YG_LAB) | Isaac Lab RL training for TRON2A with 6-DoF arm and gripper |
-| [tron2-robot-description](https://github.com/limxdynamics/tron2-robot-description) | URDF / MJCF / USD models for TRON2A |
+```mermaid
+flowchart LR
+    A[Route / watch] --> B[Ball detected]
+    B --> C[Visual-servo approach]
+    C --> D[Squat]
+    D --> E[Wrist-camera grasp pose]
+    E --> F[Grasp + retract]
+    F --> I[Drop while crouched + return to observe]
+    I -->|Next valid target| E
+    I -->|No target or grasp failed| J[Retract + stand]
+    J --> A
+```
 
 ---
 
-## Hardware
+## 1. Hardware
 
 | Component | Model |
 |-----------|-------|
-| Robot | TRON2 (upper-layer WebSocket API, default `10.192.1.2:5000`) |
+| Robot | TRON2 (upper-layer WebSocket API, factory default `10.192.1.2:5000`; override `robot.tron2.robot_ip` / `port`) |
 | Gripper | AgxGripper |
 | Camera | Intel RealSense D405 (wrist, USB 3.0) |
 | Host | Ubuntu 22.04 (x86_64 or Jetson) |
+| Route pickup only | Robot Orin NX (factory default `10.192.1.3`) with ROS 2 Humble and a built [tron2-navigation-ros2](https://github.com/limxdynamics/tron2-navigation-ros2) |
 
-If the camera hits permission errors on first use, install Intel's udev rules for RealSense devices and replug the camera:
+If the camera hits permission errors on first use:
 
 ```bash
-sudo curl -fsSL -o /etc/udev/rules.d/99-realsense-libusb.rules \
-  https://raw.githubusercontent.com/IntelRealSense/librealsense/v2.58.4/config/99-realsense-libusb.rules
-sudo udevadm control --reload-rules && sudo udevadm trigger
+sudo chmod a+rw /dev/bus/usb/*/*
 ```
 
-## Safety
+The TRON2 upper-layer endpoint uses plain `ws://` without TLS or client
+authentication. The addresses above are LimX's publicly documented factory
+defaults, not deployment secrets; override `robot.tron2.robot_ip` and
+`robot.tron2.port` to match your network. Keep the robot network on an isolated,
+trusted segment and never expose this endpoint to the internet.
 
-This code drives a real robot. Read this section before running anything other than `dry-run`, `pose` and `detect`.
+---
 
-- **There is no software emergency stop.** Ctrl+C and the web page's Stop button are not emergency stops. Keep the robot's own emergency stop within reach and keep people out of the work area.
-- **Commands move the robot as soon as they connect, without asking.** `grasp` moves the arm to `mission.watch_joints` right away; `home` moves to the requested pose; `calib` and `verify` step the wrist through up to 26 poses around its current pose, orbiting the marker with tilts of up to ~0.22 rad and shifts of up to ~0.12 m.
-- **`config/default.yaml` holds the values tuned on our robot, several close to the hardware limits**: `robot.tron2.speed_percent: 100`, `robot.tron2.joint_speed_rad_s: 3.0` (the arm's joints top out around 3.1 rad/s), wrist tracking at up to 0.8 m/s and 3.0 rad/s (`grasp_pipeline.grasp.tracking`), base approach at up to 0.6 m/s and 0.7 rad/s (`mission.approach.control`), and `mission.repeat: true`, which loops until stopped. Lower them for first runs.
-- **The base drives itself toward whatever the detector accepts.** Detection uses colour and shape only, so any yellow-green round object can start the approach, and nothing detects obstacles or people. Run it only in a cleared area.
-- **Some values belong to our robot.** Check `robot.tron2.accid` (`null` learns it from the robot), `robot.tron2.prepare_ee_pose`, `calibration.aruco.marker_length_m`, `mission.watch_joints` and `mission.drop_joints` before the first run.
-- **What the TRON2 driver guards against** ([drivers/robot/tron2_driver.py](drivers/robot/tron2_driver.py)): it refuses to send non-finite (NaN / inf) targets, caps every base twist at `robot.tron2.max_twist_mps` / `max_twist_rps`, ignores malformed replies instead of using them as the measured pose, pauses the arm stream when pose feedback goes stale, and stops with an error when the connection drops. These are software guards, not a safety system: they do not replace the emergency stop.
+## 2. Installation
 
-### Stopping
+```bash
+git clone <repository-url> pickpicktron2
+cd pickpicktron2
+conda env create -f environment.yml
+```
 
-- **Ctrl+C** takes effect promptly and runs a cleanup:
-  - `grasp`: the base is commanded to stop; if a kneel was requested and the robot has not stood up yet, the arm folds to `robot.tron2.park_joints` and the robot stands up (it stays kneeling if the arm cannot park); finally the arm folds to the park joints (if not already there) and the robot disconnects. A second Ctrl+C during this cleanup abandons it, which can leave the robot kneeling.
-  - `calib` / `verify`: the arm folds to the park joints and the robot disconnects; `calib` then solves with the samples collected so far.
-  - `home`: commands stop and the arm holds where it is.
-- **The web Stop button** (and `q` / Esc in a `--display` window) is acted on only at the next check: while watching, approaching, detecting with the wrist camera, or tracking. It does not interrupt a kneel, pitch or stand and their waits (up to `robot.tron2.posture_timeout_s` plus the `mission.posture` dwell times), an arm move, or the drop. After a stop, `grasp` runs the same cleanup as Ctrl+C.
-- **`kill <pid>` (SIGTERM) or closing the terminal** ends the process at once with no cleanup; the arm and body stay as they are, possibly kneeling. `kill -INT <pid>` runs the Ctrl+C cleanup, unless the process was started with SIGINT ignored (for example with `&` from a non-interactive script).
-- Once commands stop arriving, the robot relies on its controller: per the notes in [drivers/robot/tron2_driver.py](drivers/robot/tron2_driver.py), the arm latches a hold after its 0.2 s command timeout, and the base stops when `request_twist` goes quiet. Confirm this on your robot.
+`run.sh` uses and activates the `pickpicktron2` env under the current conda base (`$CONDA_EXE`, else `CONDA_BASE`, default `~/miniconda3`); set `REBOT_PYTHON=/path/to/python` to use another interpreter.
 
-### Web debug page
+---
 
-`grasp`, `dry-run`, `calib` and `verify` serve a debug page on port 8888, on every network interface and without authentication. Anyone who can reach it can watch the camera streams and press its buttons (Stop; Capture / Finish during calibration); on `grasp` / `dry-run` they can also change the HSV thresholds and camera exposure, and with them what the robot drives toward. Use it only on a trusted network, or turn it off with `--web-port 0` (or `mission.web_port: 0` for `grasp` / `dry-run`).
-
-## Commands
+## 3. Quick start
 
 Launch everything with `./run.sh <command>`, never `python scripts/...` directly.
 
-Every command except `demo`, `dry-run`, `pose` and `detect` moves the robot as soon as it connects; see [Safety](#safety).
+> **Check the ServoP protocol before enabling motion.** The [default configuration](config/default.yaml)
+> targets the current separate-arm controller. Older and transitional releases require a different
+> `robot.tron2.servo_pose_protocol`. A mismatch can turn the very first hold packet into a move.
+> Use the read-only `./run.sh pose` first. Never probe the protocol by commanding motion.
+
+> ⚠️ Task commands other than `dry-run`, `pose`, `detect`, and `route-status` may move the robot. Keep the emergency stop in hand.
 
 | Command | Purpose |
 |---------|---------|
-| `demo [--cycles N]` | Hardware-free demo: the full `grasp` mission on a simulated TRON2 and wrist camera (no robot, no camera) |
-| `pose [--watch]` | Print joint angles and TCP pose (read-only) |
+| `pose [--watch] [--config PATH]` | Print wire feedback, joints and converted pose (read-only) |
 | `detect` | Camera + ball detection preview; left-click samples depth |
-| `home [--pose park\|ready\|watch] [--open-gripper]` | Move the arm to a resting pose |
-| `calib [--manual]` | Hand-eye calibration capture and solve |
-| `verify` | Hand-eye calibration check |
+| `home [--open-gripper]` | Move the arm to its resting pose |
+| `calib [--config PATH]` | Automatically collect ArUco samples and solve hand-eye calibration |
 | `dry-run` | Perception and grasp-pose estimation only, robot stays still |
-| `grasp` | Watch in place → approach → kneel and grasp → release → stand up, repeating |
+| `grasp` | Watch in place → approach → squat and grasp → stand up, repeating |
+| `demo [--cycles N] [--web-port PORT]` | Hardware-free simulation: the same watch → approach → squat → grasp → drop → stand mission with simulated TRON2 and wrist camera |
+| `route-status [--seconds N]` | Read-only route diagnostics as JSON (workspace, navigation processes, map catalog, optional live topics) |
+| `route [--offline] [--allow-motion]` | Web-drawn route pickup; offline preview or explicitly permitted task execution |
+| `route-start` | One-command preflight and web startup; the web app starts the navigation stack per map; task motion still needs web confirmation |
+| `nav-map list\|add\|check` | Manage the route map catalog in `config/nav_maps/` |
 | `shell <script>` | Run any script in the project environment |
 
-## Ball detection
+### Web consoles
 
-The detector lives in [utils/opencv_tennis.py](utils/opencv_tennis.py); its parameters are under `detection.tennis` in `config/default.yaml`:
+`grasp`, `demo`, `calib`, `route`, and `route-start` serve HTTP consoles only on
+`127.0.0.1` by default and print the loopback URL. To view one from another
+machine, either forward the port over SSH (`ssh -L 8888:127.0.0.1:8888 user@robot`,
+use 8899 for the route console) or explicitly expose it with `--web-host 0.0.0.0`
+(or `mission.web_host` / `navigation.web_host`). Exposed pages have no user
+authentication or TLS; use them only on a trusted isolated network. The route
+ownership token coordinates one operator and is not authentication.
+
+### Hardware-free demo
+
+Run the full mission without a robot, RealSense camera, or GPU:
+
+```bash
+./run.sh demo                             # web console at http://localhost:8888/
+./run.sh demo --cycles 1 --web-port 0     # one cycle, no web console
+```
+
+`demo` selects a kinematic TRON2 and a synthetic wrist RGB-D camera
+(`drivers/sim/`), which share one simulated world. The mission, approach, posture,
+grasp, and drop code is the same as a real run; only the drivers and the
+`sim.overrides` block in [config/default.yaml](config/default.yaml) change. The demo
+detects balls with the CPU OpenCV detector (`detection.tennis`), while real runs keep
+using YOLO (`detection.yolo`). Set `sim.seed` to an integer to repeat ball placement.
+
+The optional third-person 3D view needs MuJoCo (`mujoco` in
+[environment.yml](environment.yml)) and downloads the pinned TRON2 model (~50 MB) on
+first use. The demo is useful for checking mission-flow changes end to end, but it is
+not a substitute for a real-robot run.
+
+### Separate-arm ServoP protocol
+
+Select the protocol from the controller **installed on the robot**, not from WF/SF.
+Separate and WBT modes share topics, but WBT uses world poses. On each connection the
+driver queries `request_yg_get_control_mode` and requires `separate`. It never switches
+the controller. Do not switch modes from another client during a mission.
+
+| `robot.tron2.servo_pose_protocol` | `request_get_yg_arm_pose` feedback | `request_yg_servop` target |
+|---|---|---|
+| `base_link` (default) | Absolute TRON2 `base_Link` | Absolute TRON2 `base_Link` |
+| `mixed` | Absolute TRON2 `base_Link` | Relative to `prepare_ee_pose` |
+| `prepare` | Relative to `prepare_ee_pose` | Relative to `prepare_ee_pose` |
+
+All use `[x, y, z, qw, qx, qy, qz]`. `pose` prints `Wire xyz,wxyz` and the project's
+`TCP / arm base` pose. If the robot is **already in the standard prepare pose**:
+
+- `prepare` reports approximately `[0, 0, 0, 1, 0, 0, 0]` on the wire.
+- `base_link` and `mixed` report approximately `[0.248598, 0, 0.498349]` m on WF and
+  `[0.254598, 0, 0.498349]` m on SF. **Feedback cannot distinguish these two versions.**
+  Check the controller's ServoP input contract.
+- Both chassis should yield `[0.238598, 0, 0.229199]` m in the arm frame. For `base_link`,
+  the driver subtracts `robot.tron2.arm_mount_xyz` on input and adds it on output.
+  It does not apply the prepare translation or rotation. Calibration, clearance limits and
+  camera projection keep the arm frame. Do not add the mount again to hand-eye compensation.
+
+`mixed` requires an exact `prepare_ee_pose`. Old files without the selector retain
+`apply_prepare_offset` behavior (`true`: `prepare`, `false`: legacy pass-through).
+Remove the old flag when migrating. `robot.tron2.max_cartesian_velocity` limits
+interpolation and tracking targets to 1.0 m/s by default. Arrival still requires feedback.
+
+Recommended first-run order:
+
+```bash
+./run.sh pose          # 1. robot is reachable
+./run.sh detect        # 2. balls are detected reliably
+./run.sh calib         # 3. hand-eye calibration (required once)
+./run.sh dry-run       # 4. grasp point looks right
+./run.sh grasp         # 5. real grasp
+./run.sh route-start   # 6. route pickup (see below)
+```
+
+---
+
+### Web route pickup (`route`)
+
+Route pickup uses the LimX open-source
+[tron2-navigation-ros2](https://github.com/limxdynamics/tron2-navigation-ros2) stack
+(ROS 2 Humble on the robot's Orin NX, `10.192.1.3`): RoboSense LiDAR driver → FAST-LIO
+localization → PCT global planner → SCAN-Planner local planner with real-time obstacle
+avoidance. Build it with its `./install.sh full-nx` and set its path in
+`navigation.ros2.navigation_root`. FAST-LIO and PCT come from the GPL companion
+repositories `tron2-navigation-fastlio-gpl` and `tron2-navigation-pct-gpl`; they run as
+separate processes and are not part of this repository.
+
+- The web app starts/stops the stack per map itself
+  (`run_fast_lio_navigation_humble.sh` with explicit `LOCALIZATION_MAP`/`PCT_TOMOGRAM`,
+  `CHASSIS_OUTPUT_MODE=off`, `START_PAUSED=true`). The stack's own chassis WebSocket
+  bridge stays off.
+- ROS 2 is reached through a subprocess bridge, [navigation/ros_bridge.py](navigation/ros_bridge.py),
+  run with the system `/usr/bin/python3` after sourcing `/opt/ros/humble/setup.bash`;
+  the conda env never imports `rclpy`. It reads `/pose_stamped` and `/sdk_cmd_vel` and
+  publishes `/pct_path` (the drawn route densified as SCAN's reference path),
+  `/scan_planner/pause` (level-triggered), `/navigation/cancel` and `/initialpose`.
+  `ROS_DOMAIN_ID` defaults to 26 (`navigation.ros2.domain_id`).
+- SCAN's `/sdk_cmd_vel` reaches the base only through the single motion gate
+  [RouteMotionGate](route/motion.py), via the TRON2 WebSocket `request_twist`, after
+  `--allow-motion` and explicit web confirmation. A second `/sdk_cmd_vel` subscriber
+  (e.g. LimX `navi.sh nav` with its bridge) blocks motion.
+- [NavRouteClient](navigation/client.py) and [RouteExecutor](navigation/executor.py)
+  run the legs: approach to A when farther than `approach_threshold_m`, outbound, return,
+  endpoint dwell, round trips, and rejoining the original segment after a pause.
+  Safety: task lease, pose freshness (`pose_timeout_s`), pose stamp age
+  (`pose_stamp_age_limit_s`; `null` disables it when the LiDAR clock is not synced with the NX),
+  SCAN command timeout (`cmd_timeout_s`) → zero velocity, stack/bridge exit → fault.
+  There is no automatic recovery.
+
+Recommended everyday entry:
+
+```bash
+./run.sh route-start
+```
+
+Preflight checks that the navigation workspace is built, no stray LiDAR/navigation
+processes are running and the web port is free;
+it then runs the web app and waits for the bridge. It never localizes or starts motion:
+use the web flow. Keep the launcher terminal open; Ctrl+C stops the web app, which stops
+the stack. Logs are in `captures/route-start/<run>/`. Failed processes are not
+auto-restarted. After normal shutdown, the same web port can be reused immediately:
+preflight uses the web server's address-reuse policy to ignore closed TCP connections in
+`TIME_WAIT`, while still rejecting another listener on that port.
+
+Any other service that runs its own LiDAR driver or localization must be stopped
+before startup; preflight refuses to start while such processes are alive.
+`--check` inspects configuration/processes only and starts nothing; `--no-motion` omits
+real-motion permission.
+
+For operator startup, shutdown and troubleshooting, follow the
+[standard startup SOP (Chinese)](docs/route-startup-sop.md).
+
+**Localization.** In the page, the "设置初始位姿" tool sets the initial pose (press at
+the robot's position, drag toward its heading; otherwise
+`navigation.ros2.default_initial_pose` is used). "使用此图定位" starts the stack for the
+map, sends `/initialpose` and waits for the ICP match up to `localization_timeout_s`;
+"重发位姿" re-sends the pose. Refresh the browser and acquire control again after
+restarting Python; old tokens cannot control the new process.
+
+**Obstacle avoidance.** `navigation.ros2.obstacle_avoidance` (default `true`) and the
+web checkbox "实时避障" are applied when localizing; switching restarts the stack.
+With it off, people and obstacles are not detected and the stack caps linear speed
+at 0.60 m/s.
+
+**Robot type.** `navigation.ros2.robot_type: auto|WF|SF` selects wheel-foot (WF) or
+sole-foot (SF). `auto` reads the chassis identity (accid such as `WF_TRON2A_xxx` /
+`SF_...`) that the robot pushes over `ws://10.192.1.2:5000`, or `robot.tron2.accid` if
+set. Per-type limits live in `navigation.ros2.profiles.{WF,SF}`: `max_linear_mps` (also
+caps the web route speed), `max_angular_rps`, `max_reverse_mps`, `allow_lateral`,
+`base_yaw_offset_deg` (60 = LimX TRON2 value) and `stack_env` (extra launcher
+environment). The SF values are conservative defaults.
+
+**Maps.** The project catalog is `config/nav_maps/<name>/`: `limx.yaml` + `limx.pgm`
+(web preview; routes in `config/drawn_routes` are keyed by map name) and `nav.yaml`
+(`localization_pcd` and tomogram paths).
+
+```bash
+./run.sh nav-map list
+./run.sh nav-map add <map> [--force]  # register a LimX navi.sh map
+./run.sh nav-map check <map>          # re-score preview/PCD alignment
+```
+
+`add` registers a map built with LimX `./navi.sh map/save/pct` (`fast_lio_<name>` files)
+and generates a preview PGM from the PCD.
+
+```bash
+./run.sh route-status                          # read-only JSON diagnostics
+./run.sh route-status --seconds 3              # plus live topic listening
+```
+
+The `route` command serves the route editor on port 8899 (loopback only by default):
+map localization, ordered
+points, numeric speed, save/load, outbound/round trips, explicit start, pause/resume and
+stop. Hardware is created only after the user confirms a real task. On detection, the
+mission pauses the route, waits for the motion gate to hand over and fresh observed
+stationarity, runs existing approach/pick/drop/stand logic, and rejoins the same route
+segment. Manual pauses and faults do not automatically resume. Balls are only dropped
+locally in this mode.
+
+Active route scanning waits for a new camera frame without an extra delay after detection.
+The `[RouteScan]` line in the terminal (`web.log` for `route-start`) reports active detection FPS
+and mean frame wait, detector (including pre/postprocessing), and complete scan cycle times in ms.
+Skipped scans and pickup time are excluded; this is not browser preview FPS.
+
+The page is a full-screen map (drawing tools top-left, wrist-camera picture-in-picture
+bottom-right) with a side panel: **Task** guides 1 localize → 2 plan route (hand-drawn
+or full-court scan) → 3 run with a "next step" hint, **Params** holds the live runtime
+tuning, **Log** shows task events and raw diagnostics. The sticky action bar holds
+Dry-run / Start / Pause / Resume / Stop. Right-click or Esc ends drawing; Ctrl+Z undoes.
+
+Full-court scans use the drawn area and `robot_radius_m` clearance for initial planning only.
+During execution, the first frame with a matching ball pauses navigation, including on the way
+to the start, during turns, rejoining and endpoint dwell. Pickup still requires a stable depth
+lock, but the ball need not be inside the area or near the route. Scanning resumes without a
+cooldown, even for the same ball; a persistent unpickable detection can interrupt the route repeatedly.
+The area is not a live geofence: the base can cross its edge without stopping.
+Keep space clear on both sides of the edge. Stale localization still stops motion.
+Drawn no-go zones guide planning, not reactive obstacle avoidance during pickup.
+
+For hand-drawn routes, `navigation.route_pickup.enabled` (off by default) enables
+the route corridor and nearest-first per-ball pickup described below. It overrides
+`mission.target_priority` and crouched multi-pick in this mode only; the
+`grasp` entry is unchanged. Targets need real aligned depth, intrinsics, hand-eye/TCP and fresh full
+map orientation; they are ranked by horizontal metric distance from the base,
+not image center, confidence or optical-axis depth. Only targets within +/-1 m
+of the **original confirmed polyline** are considered. A world-space target is
+locked during approach and wrist grasp localization; missing/ambiguous targets
+do not trigger blind creep. By default, a successful wrist solve fixes the grasp
+pose for the entire arm motion without further detection. Explicitly enabling arm
+tracking retains the same target lock and disables blind near-field commit.
+
+Each ball gets its own approach/stop/squat/grasp/drop/stand cycle, then the current
+view is re-ranked. Batch collection returns to the original route when no eligible
+ball remains or an attempt fails/reaches the movement boundary. Existing
+`mission.drop_joints` and its side-selection settings are reused, with alternating
+sides enabled by default in all mission modes. Both drop directions must be safe
+and calibrated for the intended receptacle.
+
+The blue route band constrains the base **center**, not its full footprint.
+The motion gate checks fresh poses, route identity and predicted center motion
+before every command. Its reference never shifts to the last pickup. Defaults
+use a 0.10 m soft-stop margin and 0.75 s prediction horizon. These are software
+constraints, not a physical guarantee against overshoot/localization error.
+`arm_base_in_body` must match the measured mounting transform if the arm and
+localized body frames differ (the default preserves the existing shared-base
+convention). The original route ID, leg and segment are retained on return.
+
+`RouteMotionGate` is the only chassis velocity writer: it switches between SCAN's
+route output and the visual approach, both through `request_twist`. It releases the
+base during WF kneeling and standing. External independent command sources must still be isolated or
+handled by verified hardware arbitration.
+
+```bash
+./run.sh route --offline          # local map/draft UI, no ROS 2/camera/actuators
+./run.sh route                    # localization and dry-run, no real task permission
+./run.sh route --allow-motion     # still requires web confirmation per task
+```
+
+Real motion needs the CLI option, per-task web confirmation, a single `/sdk_cmd_vel`
+consumer and fresh poses/leases. The configured
+`navigation.ros2.browser_heartbeat_required: false` lets a healthy started
+task continue when the browser closes, refreshes or disconnects. The 2-second
+browser lease still controls who may issue commands: after expiry a new page can
+claim ownership, invalidating the old token without resetting the route/count.
+Claiming never starts a READY task or resumes a manual pause automatically.
+Setting this option to true (also the default when omitted) retains the previous
+browser-timeout termination policy. The local task supervisor, task lease, pose and
+SCAN command timeouts, SDK watchdog and phase timeout remain in effect.
+
+The task still stops on SDK disconnect, navigation stack/bridge exit, stale poses,
+stale camera frames or failed recovery.
+**Closing the browser is not a stop command** in the configured mode; use Stop
+or the hardware emergency stop as appropriate. Software stop is cooperative
+and may finish safe arm/body recovery; it is not a hardware emergency stop.
+The route console listens on loopback by default; exposing it requires the explicit
+LAN option and a trusted isolated network. Its ownership token is not user
+authentication.
+
+Map images are bounded local previews with original map coordinates, not periodic
+whole-map transfers into the controller. Binary P5 previews sample selected rows
+without decoding the whole grid: longest output side 1600 pixels, at most 2 MB per
+source row, 8/16-bit samples, an 8 GiB input cap and 1,000,000 pixels per source side.
+ASCII P2 retains the old 32M-pixel/128 MB budget; larger ASCII maps must be converted
+to P5. Nearest-neighbor previews may omit fine features and are not collision proof;
+source maps, resolution/origin and controller limits are unchanged.
+Green sectors depict nominal 60-degree,
+2 m coverage, not verified detections. Dry-run uses real poses, not simulated motion.
+Browser checks do not certify real pickup, braking or total CPU.
+
+Ensure only one localization chain publishes `/pose_stamped`: do not run
+another LiDAR driver/localization service or a separate LimX `navi.sh` session
+alongside the web app.
+
+The base-motion wrapper delegates arm servo and stop-servo calls unchanged.
+Grasp capability detection resolves the instance's bound method, so wrapped
+TRON2 drivers retain tracking when explicitly enabled. Tracking is disabled by
+default for single-localization grasps; drivers using the unsupported base stub
+also keep the blocking grasp path.
+
+---
+
+## 4. Ball detection
+
+Detection uses an Ultralytics YOLO model, implemented in [utils/yolo_tennis.py](utils/yolo_tennis.py)
+and loaded by `load_yolo` in [utils/yolo_utils.py](utils/yolo_utils.py); `ultralytics` is listed
+in `environment.yml`. Point `detection.yolo.model` at the model (default
+`models/tennis_0904_best.pt`); detect / segment / OBB models (`.pt`/`.onnx`/`.engine`) are
+supported. Segmentation models use the instance mask for grasp depth; box-only models use
+the box's inscribed ellipse.
+
+Parameters are under `detection.yolo` in `config/default.yaml`:
 
 | Key | Meaning |
 |-----|---------|
-| `hsv_lower` / `hsv_upper` | HSV range of the yellow-green felt (H 0–179, S/V 0–255) |
-| `min_area_px` / `max_area_fraction` | Reject tiny noise and large background blobs |
-| `min_aspect_ratio` / `min_circularity` / `min_solidity` / `min_circle_fill` | Shape must be close to a circle |
-| `min_colour_fraction` | Share of in-range pixels inside the contour |
-| `max_det` | Max candidates kept per frame |
+| `model` | Model path, relative to the project root or absolute |
+| `classes` | Keep only these model class names; `null` keeps all |
+| `class_name` | Rename every output class; must match `mission.target_class`; `null` keeps the model's names |
+| `imgsz` / `iou` / `max_det` / `device` / `half` | Inference parameters; `device: null` selects automatically. `half` still controls FP16; newer Ultralytics uses its `quantize` argument automatically, no config change needed |
+| `roi_side_margin_ratio` | Exclude this fraction of image width on **each** side; `0.10` keeps the middle 80%. Range `[0, 0.5)`; `0` or omitted disables the ROI. The entire detection box must fit inside it. Applies to all detection stages, including wrist grasp and previews; restart the process after editing. |
+| `reject_edge` | Drop boxes touching the image border |
 
-<p align="center">
-  <img src="docs/media/detection_en.png" alt="Tennis-ball detector: wrist frame, HSV mask, shape and border filters, final detection" width="100%">
-</p>
+`detection.conf_threshold` is the YOLO confidence threshold. With `reject_edge: true`, balls touching the image border are dropped, since a clipped silhouette gives an unreliable centre and size.
 
-`detection.conf_threshold` thresholds the mean of these shape scores. Balls touching the image border are dropped, since a clipped silhouette gives an unreliable centre and size.
+The ROI filters whole candidates before `max_det`, without cropping the image or
+shifting detection/depth coordinates.
+Web camera/watch/wrist/grasp-shot panels and the standalone detection preview
+show a yellow ROI outline, dimmed ignored sides and the retained width percentage.
+Disabling the ROI removes the overlay. Raw recordings remain unchanged.
 
-**Tuning on site**: the `grasp` / `dry-run` debug page (`http://<host-ip>:8888`) has live sliders for the HSV bounds and camera exposure. Changes only last for the running process; copy good values back into the config.
+**Tuning on site**: the grasp debug page (`http://127.0.0.1:8888`) and the route console (`http://127.0.0.1:8899`) have a live `/vision` page for camera exposure and white balance. If you explicitly exposed a console to the LAN, use that host IP instead. Changes only last for the running process; copy good values back into the config.
 
-## Hand-eye calibration
+`camera.auto_exposure_setpoint: 800` keeps D405 automatic exposure enabled while
+lowering its brightness target from the observed 1000 (not a calibrated EV offset).
+It requires enabled RealSense advanced mode and color sharing the depth sensor;
+unsupported settings fail explicitly. Manual exposure ignores this setting.
+Restart the camera task to apply it; use 1000 to restore the previous target.
+Omitting it or setting `null` leaves the device's current target unchanged.
+Check bright/shaded balls and depth in `./run.sh detect` before resuming motion.
 
-<p align="center">
-  <img src="docs/media/handeye_en.png" alt="Hand-eye calibration: print the marker, ./run.sh calib, solve, ./run.sh verify" width="100%">
-</p>
+For lighting-related misses, check bright/shaded balls and empty backgrounds in
+`./run.sh detect` before restarting motion tasks. Lowering `conf_threshold` can
+recover low-confidence balls at the cost of more false positives. Overexposure or
+white-balance colour shifts still need camera tuning using real frames.
 
-1. Print [aruco100x100.pdf](aruco100x100.pdf) at 100 % (actual size, no fit-to-page); it holds OpenCV `DICT_4X4_50` marker id 0 with a 100 mm black square. Lay it flat in view, measure the outer edge of the black border with calipers, and set `calibration.aruco.marker_length_m` (the shipped 0.096 m was measured on our own print).
-2. Run `./run.sh calib`: the arm steps through 26 poses around its current pose and samples automatically (≥5 samples to solve, ≥15 recommended); `--manual` switches to hand guiding (PiperX only; TRON2 has no hand guiding). The result is saved to `config/calibration/realsense_d405/hand_eye.npz`.
-3. Run `./run.sh verify` to check it.
-4. If grasps still show a constant offset, fine-tune x / y / z (meters) in `calibration.hand_eye_compensation_m`.
+Auto white balance moves the ball's hue as daylight changes. `camera.auto_white_balance:
+null` (default) leaves the device setting untouched; `true` forces auto; `false`
+locks `camera.white_balance_k` (D405: 2800–6500 K, step 10). Try values live on the
+`/vision` page first, write them into the config by hand, restart the camera task,
+then recheck detection, because the locked colour temperature shifts the hue.
 
-## Grasp mission (`grasp`)
+---
 
-Implemented in [scripts/squat_grasp.py](scripts/squat_grasp.py), configured under `mission`:
+## 5. Hand-eye calibration
+
+1. Print [aruco100x100.pdf](aruco100x100.pdf), lay it flat in view, measure the outer edge of the black border with calipers, and set `calibration.aruco.marker_length_m`.
+2. Run `./run.sh calib`: the arm steps through a set of poses and samples automatically (at least 5 samples, 15 or more recommended). Only a solution that passes the quality checks replaces `config/calibration/realsense_d405/hand_eye.npz`. Insufficient samples or a failed solve leave the previous result in place.
+3. If grasps still show a constant offset, fine-tune x / y / z (meters) in `calibration.hand_eye_compensation_m`.
+
+Calibration and motion require controller TCP feedback. Only read-only `pose` may use
+`pyAgxArm` to display a flange estimate when TCP data is absent. The legacy `prepare`
+protocol also needs that library if the reference pose is not configured.
+
+---
+
+## 6. Grasp mission (`grasp`)
+
+The entry point is [scripts/squat_grasp.py](scripts/squat_grasp.py). Both standalone and route pickup share the [approach](grasping/approach.py), [crouch and recovery](grasping/posture.py), and [pickup cycle](grasping/pickup.py). Configure them under `mission`:
 
 | Key | Meaning |
 |-----|---------|
 | `watch_joints` | Arm joints while watching for a ball |
 | `detect_on_frames` / `detect_window_frames` | Frames with a ball in view before acting |
+| `grasp_target_lock_enabled` | Shipped as `false`: `grasp` and `dry-run` reselect by `mission.target_priority` on every watch and approach frame. With `centered`, another ball can win when it is closer to the image center column. `true` (or an older config without this key) restores image locking. Does not change `route` or wrist grasp selection. |
 | `approach` | Visual-servo approach; with `enabled: false` the base never moves and the ball must already be within reach of the squatted arm |
-| `posture` | WF kneel/stand settling times, body pitch and pitch settling time |
-| `drop_joints` | Pose where the ball is released before standing up; `null` releases at the park pose |
+| `posture` | SF height steps and pitch; `posture.wf` contains separate WF kneel/stand timings |
+| `drop_joints` | Drop pose |
+| `drop_alternate_side` | Default `true`: alternate the sign of J1 after each release, starting with the configured sign; other joints stay unchanged. State persists across squat cycles in one task and resets for a new task. Failed/skipped drops do not advance it. Takes priority over random mode. |
+| `drop_random_side` | Legacy random J1 sign selection, default `false`. Used only when alternation is disabled. If both options are `false` or omitted, preserve the configured sign. |
 | `repeat` | Return to watching after each cycle |
-| `web_port` | Debug page port |
+| `crouched_pick.enabled` | Keep grasping/dropping nearby targets in one squat, without a count limit; `false` or omitted makes one attempt, still dropping before standing |
+| `crouched_pick.next_target_timeout_s` | Detection window after returning to observe for the next ball; default 1.0 s, positive and finite |
+| `web_port` / `web_host` / `web_record` | Debug page port (0 disables it), listen address (`127.0.0.1` by default; `0.0.0.0` is an explicit unauthenticated LAN opt-in), and recording (disabled by default; enable `web_record.enabled` to save to `captures/runs/`) |
 
 Grasp-pose parameters (pre-grasp offset, insertion depth, minimum height, jaw orientation) are under `grasp_pipeline.grasp`.
 
-<p align="center">
-  <img src="docs/media/grasp_chain_en.png" alt="From detection and depth to a base-frame grasp pose through the hand-eye transform" width="100%">
-</p>
+`grasp_pipeline.grasp.min_base_x_m: 0.45` rejects balls or final grasp TCP poses
+with **X < 0.45 m in the arm base frame**, including insertion/class offsets.
+Equality is allowed; this is neither camera depth nor 3D range, and unsafe poses
+are rejected, not clamped. Near-body candidates are excluded before selection,
+so another safe ball can be chosen; if none can be selected and a safety rejection
+occurred, the attempt ends immediately rather than waiting crouched for timeout.
+Route target locks remain in force. Blocking and tracking grasps
+share the guard; a rejected tracking target stops servoing instead of triggering
+a blind lost-target commit. Logs/web status explain the rejection. Actual grasps
+require a base transform; perception-only `dry-run` cannot validate clearance.
+Omitting the setting or using `null` preserves legacy behavior. Safely stop and
+restart tasks after edits. **This setting is not a validated collision
+boundary**: allow for body/gripper dimensions, calibration error and posture.
 
-<p align="center">
-  <img src="docs/media/posture_timeline_en.png" alt="Posture timing around the grasp with the default.yaml dwell times" width="100%">
-</p>
+`grasp_pipeline.grasp.roi` (`left` / `right` / `top` / `bottom`, fractions of the
+wrist frame excluded on each side, each in `[0, 1)`; all `0` disables it) limits
+which balls the crouched grasp may pick. A candidate whose grasp point (ball
+centre pixel) lies outside the box is marked invalid and another ball is tried,
+so an out-of-ROI ball never ends the pickup by itself. It applies only to the
+crouched wrist-camera selection (`grasp` and `route`), not to watching/approach;
+re-detections during optional tracking are not filtered. The box is drawn in cyan
+on the web `wrist` view; tune it with `dry-run`.
+This is not whole-arm trajectory, retraction or drop collision checking and does
+not replace controller collision protection or an emergency stop.
 
-<details>
-<summary>Posture protocol details (kneel, pitch, stand)</summary>
+The default `grasp_pipeline.grasp.tracking.enabled: false` selects one ball after
+squatting into the observe pose, solves its base-frame grasp position/orientation
+once, then moves directly, closes the gripper and retracts. No detections or goal
+updates occur during arm motion, avoiding switches between nearby balls. The live
+web camera may still update for preview only. A new ball is localized only after
+dropping and returning to observe. This setting is shared by `grasp` and
+`route`; the base's visual approach is unchanged. This mode does not follow
+a ball that rolls after localization. Set the flag to `true` explicitly to restore
+arm tracking. Configuration loads at startup: safely stop and restart an existing
+task to apply the change; there is no hot reload.
 
-The squat uses `request_wf_stand_kneel` with `data.action: kneel` / `stand`, not
-height increments. The body pitches
-only after the kneel has finished (`kneel_dwell_s`): the driver first resets the
-pitch setpoint, waits `pitch_reset_dwell_s`, then sets `body_pitch_rad` and waits `pitch_dwell_s`. Pitch is
-relative and the WF stand levels the body without clearing it, so without that
-reset a second-cycle pitch never moved. No pitch reset is sent before standing.
-Requests use `robot.tron2.accid` (must match the robot's `notify_robot_info`; `null` learns it automatically), a fresh GUID and a
-current millisecond timestamp. The driver waits for `response_wf_stand_kneel`
-with the same GUID and `data.result: success`; rejection or timeout
-(`robot.tron2.posture_timeout_s`, default 30 s) raises an error. The ball is
-dropped while still kneeling (drop pose, release), then the arm parks and the
-robot stands. The WF stand takes the arm away from this program's stream: a
-joint move the arm ignores after a stand reconnects the WebSocket and retries for
-up to `robot.tron2.arm_reacquire_timeout_s` (default 15 s). Exit cleanup also attempts to stand if kneeling failed
-or timed out. Neither posture API reports when the body stops moving: grasping
-starts only after `kneel_dwell_s` + `pitch_dwell_s`, so tune them on hardware,
-and recheck grasp height limits for the new posture.
+Random drop-side selection is shared by `grasp` and `route`. Each delivery draws
+independently, so the same side may repeat. `drop_joints: null` still skips the drop
+move. Keep both sides clear, including the low crouched arm sweep, before enabling
+random selection.
 
-</details>
+Common options: `--display` (local preview windows), `--web-port <port>` (`0` disables the page), `--grasp-timeout <s>`, `--config <path>`.
 
-Common options: `--target-class <name>`, `--display` (local preview windows), `--web-port <port>` (`0` disables the page), `--grasp-timeout <s>`, `--cycles <n>` (stop after n cycles), `--config <path>`. `GRASP_DEBUG=0` silences the transform dump printed for each grasp solve.
+### Precise approach and reverse correction
 
-## Simulation demo (`demo`)
+`grasp` and `route` pickup share `mission.approach.control`.
+By default, 2D approach requests `max_forward_mps` all the way to the arrival
+band, then commands zero forward speed. The startup acceleration limit and
+reverse correction are unchanged. Set `forward_slowdown_enabled: true` to
+restore distance-based forward speed; configs without the key retain it.
+Safely stop and restart the task to load the configuration.
+The default enables `strict_arrival: true`: the target must remain visible and
+aligned for `arrive_frames` consecutive frames before squatting.
 
-`./run.sh demo` runs `squat_grasp.py --sim`: detection, grasp solving and the mission are the code that runs on the robot, and only the drivers under [drivers/sim/](drivers/sim/) are simulated:
+- 2D mode aligns the **detection box bottom**, not the ball center. With
+  `stop_bottom_ratio: 0.78`, `bottom_far_tolerance_ratio: 0.04` and
+  `bottom_near_tolerance_ratio: 0.00`, arrival requires a bottom ratio of
+  0.74–0.78 (inclusive) and horizontal alignment. Smaller ratios mean farther away.
+  Each side falls back to `bottom_tolerance_ratio` when omitted or null, preserving
+  legacy symmetric configs. Both overrides accept zero. Control, predictive braking
+  and preview use the same side tolerances and `edge_margin_px`-clamped stop line.
+  These are image-height ratios, not metric distances; zero near-side tolerance
+  rejects overshoot as arrival but cannot prevent physical inertia or detection error.
+- Entering the band stops translation immediately; yaw can still align. Restarting
+  requires `stop_line_restart_frames` consecutive visible frames (default 3) outside
+  the same edge. Jumping straight across both edges also stops before reversing.
+  Re-entry, changing sides, or losing the frame or target interrupts the streak.
+  Waiting outside the band never counts as arrival. Set this to `1` or omit it
+  for immediate corrections. This affects strict 2D approach only, not safety stops.
+- Too far drives forward; too close reverses, capped by both
+  `max_reverse_mps: 0.18` m/s and `max_forward_mps`, with base dead-zone compensation.
+  In 2D mode, `creep_forward_mps: 0` disables both forward and reverse motion.
+- 2D reverse correction, and forward motion when slowdown is enabled, use a PD loop when `forward_kp` is set:
+  `v = forward_kp·e + forward_kd·de/dt`, where `e` is the bbox-bottom distance to the
+  arrival band edge (image-height ratio, positive when far) and `de/dt` is measured
+  per frame and low-pass filtered by `forward_kd_filter_s` (negative while closing,
+  so it brakes). Outside the band the speed is floored at `min_forward_mps` and
+  capped by `max_forward_mps` / `max_reverse_mps`; the D term can brake to the floor
+  but never reverses. `forward_kp: null` restores the `slow_zone_ratio` ramp. Yaw
+  stays proportional (`yaw_gain`). The approach log prints the filtered `gap_rate`.
+- Target loss or a missing camera frame resets confirmation; neither counts as
+  arrival nor triggers blind reversing. Depth mode (`stop_bottom_ratio: null`)
+  retains distance tolerance with strict confirmation and the same reverse cap.
+- Route target locking, lost-target stops, corridor checks, and motion
+  authorization remain in force during reverse correction. The base still does
+  not drive between balls within a crouched batch.
 
-- **Wrist camera:** rendered from the arm pose, a floor plus a tennis ball with RGB and depth.
-- **TRON2:** kinematic, covering the base twist, kneel/stand and body pitch, the arm (via the piper_x forward kinematics) and the gripper. A grasp succeeds when the TCP (the point between the fingertips) reaches the ball. Body dimensions follow the WFYG_TRON2A model.
-- **3D view:** [drivers/sim/view3d.py](drivers/sim/view3d.py) poses the WFYG_TRON2A model with MuJoCo (kinematics and rendering only, no physics). The legs are solved so the wheels stay on the floor. The kneel, with the legs folded and the knees down, is an illustration, not the real WF kneel. The model (about 50 MB) is fetched on first run at a pinned commit into `~/.cache/tron2_visual_grasp` (set `TVG_ROBOT_MODEL` to use a local `robot.xml`). Without a GPU each frame can take about a second. On a machine without a display, set `MUJOCO_GL=egl` or `osmesa`, or run under `xvfb-run`. Turn it off with `sim.view3d.enabled: false`.
-- **Hand-eye:** a fixed transform, shipped in `config/calibration/sim_d405/hand_eye.npz`.
+Set `strict_arrival: false` (also the fallback when omitted) to restore legacy
+one-way 2D stopping and near-field-loss arrival. Other tuned speeds, the stop line,
+and the 5-second approach timeout are unchanged. Safely stop and restart the task
+to apply the configuration. **Keep the rear clear and the emergency stop ready:
+the wrist camera does not provide rear obstacle avoidance.**
 
-Settings live under `sim` in the config, and `sim.overrides` is merged over the rest of the file in demo mode only (shorter posture waits). The simulator has no dynamics, slip, latency or sensor noise beyond a little image grain, so a working demo says nothing about tuning for the real robot.
+### Automatic WF / SF posture selection
 
-## Layout
+Both `grasp` and `route` use `navigation.ros2.robot_type` (default `auto`). Standalone
+pickup reads `accid` on its existing TRON2 connection without starting ROS 2.
+`robot.tron2.accid` takes precedence if set. Unknown IDs stop automatic pickup instead
+of guessing a posture. Set `WF` or `SF` explicitly only after checking the hardware.
+A known identity that conflicts with the setting blocks pickup.
 
-<p align="center">
-  <img src="docs/media/architecture_en.png" alt="Entry points and hardware-independent utils use make_robot and make_camera; drivers implement TRON2, PiperX, RealSense D405 and their simulated versions" width="100%">
-</p>
+| Chassis | Crouch and observe | After the arm is parked |
+|---|---|---|
+| WF (wheel-foot) | Send `request_wf_stand_kneel` with `kneel`, wait 6 s, reset pitch, wait 1 s, pitch to 0.49 rad, wait 3 s, then move the arm to observe | Send `stand` and wait 2 s; no height steps |
+| SF (sole-foot) | Move the arm to observe while stepping down via `request_base_height` (20 steps, 0.10 s each), then pitch to 0.5 rad | Reverse only the completed steps, waiting 0.10 s each |
+
+WF requires a matching GUID and a `success` result. This confirms acceptance, **not**
+completion. `robot.tron2.posture_timeout_s` controls the reply timeout, while
+`mission.posture.wf` sets the pitch and settling times. A failed kneel never triggers a
+grasp or an SF fallback. Because motion may have started, recovery still attempts to
+park the arm before requesting `stand`. Only the first joint move after a WF stand can
+reconnect on link loss or `fail_invalid_cmd`, within `robot.tron2.arm_reacquire_timeout_s`
+(`0` disables retries). This does not restart navigation.
+
+Check settling times and grasp height on each chassis in a clear area with the emergency
+stop ready. Perception-only `dry-run` cannot validate physical posture.
+
+### Several balls per squat
+
+The in-place sequence is **approach once → squat once → observe → grasp → retract
+→ random-side drop → retract → observe again**. The base does not drive between
+balls. Each new detection uses a fresh wrist image and the current arm pose.
+After the last ball, the arm parks before the body pitch/height are restored.
+
+- On SF the pitch command is sent as soon as the squat finishes by default. Once it
+  returns and the arm reaches the observe pose, wrist detection starts and the
+  first valid grasp proceeds without waiting out the search window.
+  `mission.posture.pitch_delay_s` (before pitching) and `pitch_dwell_s` (after
+  pitching) both default to zero; increase them if the body needs time to settle.
+- The first search uses `mission.grasp_timeout_s` (or `--grasp-timeout` for `grasp`);
+  later searches use `crouched_pick.next_target_timeout_s`. This bounds detection,
+  not the subsequent arm motion or tracking, which retain their own timeouts.
+- No valid target in that window, one failed grasp, or a stop request ends the
+  batch. Already completed drops still count; an empty final search is not a
+  failure of the whole batch. A stop does not initiate another drop or pickup.
+- A failed retract, drop-pose move, or return to observe raises an error and
+  enters posture recovery; an unreached drop pose is **not** opened blindly.
+  Standing still requires successful arm parking.
+- `mission.repeat` controls repeating the **whole** cycle, not how many balls are
+  picked while crouched. In the default repeating `grasp`, losing the ball or
+  timing out during approach stops the base without squatting. After `cycle_delay_s`
+  the robot watches in place and must detect a target again before moving.
+  An operator stop or hardware exception does not trigger a retry.
+  With `mission.repeat: false`, a missed approach ends the task.
+  Disable `crouched_pick.enabled` for one attempt per squat. `dry-run` remains
+  one perception-only attempt and never starts the robot.
+
+Counts describe completed grasp/drop commands, not sensor-verified ball delivery:
+the TRON2 gripper has no jaw feedback. Validate both drop directions at crouched
+height with the emergency stop ready before unattended use.
+
+### Cycle speed
+
+The initial cycle tuning in [config/default.yaml](config/default.yaml) targeted
+approximately 1.5x motion speed, with action waits reduced to about two-thirds
+(rounded up to milliseconds). The first table records that earlier tuning;
+the arm-only update below supersedes its arm settings. Both `grasp` and the pickup
+portion of `route` use these settings; route-following speed is unchanged.
+
+| Stage / config key | Before → after initial tuning |
+|--------------------|--------------------|
+| Observe, retract, drop, return to watch: `robot.tron2.joint_speed_rad_s` | 1.2 → 1.8 rad/s |
+| Base approach: `mission.approach.control.min_forward_mps` / `max_forward_mps` | 0.15 / 0.6 → 0.225 / 0.9 m/s |
+| Base turning: `mission.approach.control.max_yaw_rps` | 0.7 → 1.05 rad/s |
+| Approach gains: `mission.approach.control.forward_gain` / `yaw_gain` | 0.4 / 2.4 → 0.6 / 3.6 |
+| Depth-mode creep: `mission.approach.control.creep_forward_mps` | 0.3 → 0.45 m/s (only an on/off flag in 2D mode) |
+| Squat / stand step waits: `mission.posture.squat_dwell_s` / `stand_dwell_s` | 0.15 → 0.10 s each |
+| Body pitch wait: `mission.posture.pitch_dwell_s` | 1.0 → 0.667 s |
+| Tracking: `grasp_pipeline.grasp.tracking.max_speed_m_s` / `max_rot_speed_rad_s` | 0.25 / 1.5 → 0.375 m/s / 2.25 rad/s |
+| Non-tracking grasp: `grasp_pipeline.grasp.move_duration_s` | 1.0 → 0.667 s |
+| Final tracking move: `grasp_pipeline.grasp.tracking.final_duration_s` | 0.3 → 0.2 s |
+| Gripper wait: `robot.gripper.tron2.settle_s` | 0.5 → 0.334 s |
+| Between cycles: `mission.cycle_delay_s` | 0.5 → 0.334 s |
+| Camera handoff: `mission.camera_switch_delay_s` | 1.0 → 0.667 s (unused when sharing the wrist camera) |
+
+The latest **arm-only** update raises commanded speeds by 30% from the settings
+immediately before this update. Durations are divided by 1.3, rounded up to
+milliseconds (about 23% shorter, not 30%). Base motion, posture and all waits
+remain unchanged by this update.
+
+| Arm config key | Previous → current |
+|----------------|--------------------|
+| `robot.tron2.joint_speed_rad_s` | 2.3 → 2.99 rad/s |
+| `grasp_pipeline.grasp.tracking.max_speed_m_s` | 0.375 → 0.4875 m/s |
+| `grasp_pipeline.grasp.tracking.max_rot_speed_rad_s` | 2.25 → 2.925 rad/s |
+| `grasp_pipeline.grasp.move_duration_s` | 0.667 → 0.514 s |
+| `grasp_pipeline.grasp.tracking.final_duration_s` | 0.2 → 0.154 s |
+
+`robot.tron2.speed_percent` remains at 100. Detection/arrival confirmation frames,
+camera warm-up, physical dead zones, timeouts, squat count, poses, joint limits and
+the grasp height floor are unchanged. The robot-level arm/gripper settings also
+affect other commands using the same configuration.
+
+These are command-speed and wait changes, not a measured cycle throughput
+improvement or a verified hardware speed limit. Shorter posture/gripper waits do not make those actuators physically
+move faster; neither provides reliable arrival feedback here. Validate the new
+timings on hardware in a clear area with the emergency stop ready, particularly
+gripper closure before retraction and body settling before arm motion. `dry-run`
+and `detect` check perception only, not motion safety. Restore the previous values
+above if settling or grasp reliability degrades.
+
+---
+
+## 7. Layout
 
 ```
 config/default.yaml      all parameters (single source of truth)
-calibration/             ArUco pose and hand-eye solving
+calibration/             ArUco pose, automatic sampling and hand-eye solving
 drivers/camera/          camera driver (RealSense)
-drivers/robot/           robot drivers (TRON2 / PiperX)
-drivers/sim/             simulated TRON2, camera and 3D view for ./run.sh demo
-tests/                   hardware-free tests (pytest), run in CI
-utils/opencv_tennis.py   tennis ball detector
-utils/ordinary_grasp.py  grasp pose estimation
-utils/visual_servo.py    visual-servo approach
-utils/web_debug.py       web debug page (status, camera views, HSV/exposure sliders)
+drivers/robot/           TRON2 driver, feedback and kinematics
+utils/                   YOLO, grasp geometry, transforms and configuration helpers
+grasping/                shared visual approach, crouch, wrist grasp and drop
+navigation/              navigation client, leg executor, ROS 2 subprocess, map catalog and WF/SF profiles
+route/                   mission, saved routes, court scan and planning
+route/backend.py         patrol target selection and handoff to grasping
+route/motion.py          RouteMotionGate, the single chassis velocity writer during patrol
+web/                     debug and route consoles, shared previews, events, status and vision tuning
+config/nav_maps/         route map catalog (preview + PCD/tomogram paths)
 scripts/                 entry points for each command
 run.sh                   launcher
 ```
 
-## Troubleshooting
+---
+
+## 8. Troubleshooting
 
 | Symptom | Fix |
 |---------|-----|
 | TRON2 connection timeout | Check `robot.tron2.robot_ip` / `port`; the host must be on the robot's subnet |
-| Balls missed or false detections | Watch `./run.sh detect`, then tune on site as in [Ball detection](#ball-detection) |
+| Balls missed or false detections | Watch `./run.sh detect`, tune exposure/white balance on the `/vision` page, then adjust `detection.conf_threshold` or the YOLO model (`detection.yolo.model`) |
 | `Marker not in view` during calibration | Move the marker into the camera view |
 | Grasps consistently offset | Recalibrate, or adjust `calibration.hand_eye_compensation_m` |
 | Ball near the image edge is ignored | Expected: border-touching balls are dropped and picked up again once closer |
-| Conda env not found | Create it with `conda env create -f environment.yml`, or set `TVG_PYTHON=/path/to/python` |
+| Conda env not found | Set `REBOT_PYTHON=/path/to/python` |
+| Route motion blocked by a second `/sdk_cmd_vel` subscriber | Stop other LimX `navi.sh nav` sessions/bridges; only the web app may consume SCAN output |
+| `route-start` reports LiDAR/navigation processes already running | Stop the other navigation stack or LiDAR driver service, then retry |
 
-## Known limitations
+---
 
-- Detection is classical HSV colour plus round-contour filtering, so lighting changes need retuning; it has no obstacle or person detection (see [Safety](#safety)).
-- The TRON2 gripper reports no jaw width, so an empty grasp is reported as a success.
-- `grasp` and `pose` support TRON2 only; `home`, `calib` and `verify` also run on a CAN-connected PiperX (`robot.type: piperx`).
+## 9. License and third-party notices
 
-## Support and contributing
+Except for the third-party components and assets identified in [NOTICE](NOTICE),
+the original source code and documentation in this project are licensed under the
+Apache License 2.0; see [LICENSE](LICENSE) and [NOTICE](NOTICE).
 
-- **Status**: maintained by LimX Dynamics as an open-source demo, with community support on a best-effort basis (no guaranteed response time).
-- **Bugs, feature requests and questions**: open an issue in this repository; please include the commit you are on, your robot model and firmware, and the relevant log output.
-- **Security issues**: do not open a public issue; follow the [LimX Dynamics security policy](https://github.com/limxdynamics/.github/blob/main/SECURITY.md).
-- **Contributions**: see the [contributing guide](https://github.com/limxdynamics/.github/blob/main/CONTRIBUTING.md); for anything beyond a small fix, please open an issue first.
-- **Tests and CI**: hardware-free tests (perception on synthetic images, and the TRON2 driver against a mock of the upper-layer protocol) run on every push and pull request. Run them locally with `pip install -r tests/requirements.txt && python -m pytest tests`; for motion changes, also check `./run.sh dry-run` and `./run.sh detect` on the robot.
-
-## License and acknowledgements
-
-Licensed under the Apache License 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE).
-
-Part of the camera driver, hand-eye calibration and grasp geometry code is derived from Seeed Studio's [reBot-DevArm-Grasp](https://github.com/Seeed-Projects/reBot-DevArm-Grasp) (MIT). Thanks to the Seeed team; the files involved and the upstream license text are listed in [NOTICE](NOTICE).
-
-Dependencies are installed separately and keep their own licenses; pyAgxArm and python-can, for example, are LGPL-3.0. The 3D model used by `./run.sh demo` is downloaded at run time from [tron2-robot-description](https://github.com/limxdynamics/tron2-robot-description) (Apache-2.0) and is not part of this repository.
-
+Parts of the camera driver, hand-eye calibration and grasp geometry are derived from
+Seeed Studio's [reBot-DevArm-Grasp](https://github.com/Seeed-Projects/reBot-DevArm-Grasp)
+under the MIT License. The files covered, the copyright attribution, and the upstream
+license text are recorded in
+[THIRD_PARTY_LICENSES/reBot-DevArm-Grasp-MIT.txt](THIRD_PARTY_LICENSES/reBot-DevArm-Grasp-MIT.txt).

@@ -26,6 +26,37 @@ class _OBB(SimpleNamespace):
         return len(self.conf)
 
 
+def validate_side_margin(margin: Any) -> float:
+    if (isinstance(margin, bool) or not isinstance(margin, (int, float))
+            or not np.isfinite(margin) or not 0.0 <= margin < 0.5):
+        raise ValueError("tennis roi_side_margin_ratio must be a finite number in [0, 0.5)")
+    return float(margin)
+
+
+def side_margin_px(width: int, ratio: float) -> int:
+    return int(np.ceil(width * ratio))
+
+
+def draw_side_roi(image: np.ndarray, ratio: float) -> np.ndarray:
+    """Annotate a display copy only; keep perception and raw recording untouched."""
+    h, w = image.shape[:2]
+    margin = side_margin_px(w, ratio)
+    if margin == 0:
+        return image.copy()
+    display = image.copy()
+    display[:, :margin] = cv2.convertScaleAbs(display[:, :margin], alpha=0.4)
+    display[:, w-margin:] = cv2.convertScaleAbs(display[:, w-margin:], alpha=0.4)
+    colour = (0, 215, 255)
+    if 2 * margin < w:
+        cv2.rectangle(display, (margin, 0), (w-margin-1, h-1), colour, 1)
+    label = f"ROI {max(0, w - 2 * margin) / w:.0%} | sides ignored"
+    cv2.putText(display, label, (min(margin + 8, max(0, w - 280)), min(52, h-1)),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 3)
+    cv2.putText(display, label, (min(margin + 8, max(0, w - 280)), min(52, h-1)),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.5, colour, 1)
+    return display
+
+
 class TennisDetector:
     """Reject non-round colour blobs; no neural model or actuator dependencies."""
 
@@ -34,6 +65,8 @@ class TennisDetector:
         self._hsv_lock = threading.RLock()
         self._last_frame: tuple[np.ndarray, float, float] | None = None
         self.set_hsv_bounds(options["hsv_lower"], options["hsv_upper"])
+        self.set_min_chroma(options.get("min_chroma", 0))
+        self.roi_side_margin_ratio = validate_side_margin(options.get("roi_side_margin_ratio", 0.0))
         kernel_size = int(options["morph_kernel_px"])
         if kernel_size < 1 or kernel_size % 2 == 0:
             raise ValueError("tennis morph_kernel_px must be a positive odd integer")
@@ -61,15 +94,44 @@ class TennisDetector:
             self.lower = lower
             self.upper = upper
 
+    def get_min_chroma(self) -> int:
+        with self._hsv_lock:
+            return self.min_chroma
+
+    def set_min_chroma(self, value: Any) -> None:
+        if type(value) is not int or not 0 <= value <= 255:
+            raise ValueError("tennis min_chroma must be an integer 0..255")
+        with self._hsv_lock:
+            self.min_chroma = value
+
     def last_frame(self) -> tuple[np.ndarray, float, float] | None:
         """Most recent (BGR frame, time.time() stamp, conf) passed to predict()."""
         return self._last_frame
 
-    def hsv_masks(self, image: np.ndarray, lower: np.ndarray,
-                  upper: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        """Raw inRange mask and the morphologically cleaned mask."""
-        hsv = cv2.cvtColor(cv2.GaussianBlur(image, (3, 3), 0), cv2.COLOR_BGR2HSV)
+    def _side_margin(self, width: int) -> int:
+        return side_margin_px(width, self.roi_side_margin_ratio)
+
+    def draw_roi(self, image: np.ndarray) -> np.ndarray:
+        return draw_side_roi(image, self.roi_side_margin_ratio)
+
+    @staticmethod
+    def to_hsv(image: np.ndarray) -> np.ndarray:
+        """The exact HSV image thresholded by the detector (also used for colour picking)."""
+        return cv2.cvtColor(cv2.GaussianBlur(image, (3, 3), 0), cv2.COLOR_BGR2HSV)
+
+    def hsv_masks(self, image: np.ndarray, lower: np.ndarray, upper: np.ndarray,
+                  min_chroma: int | None = None) -> tuple[np.ndarray, np.ndarray]:
+        """Raw inRange mask (after the chroma floor) and the morphologically cleaned mask."""
+        hsv = self.to_hsv(image)
+        if min_chroma is None:
+            min_chroma = self.get_min_chroma()
         colour = cv2.inRange(hsv, lower, upper)
+        if min_chroma > 0:
+            # Chroma S*V/255 equals max(B,G,R) - min(B,G,R). In shadow or backlight,
+            # sensor noise inflates S on dark grey ground/walls while their chroma
+            # stays low; a shaded ball keeps a visibly coloured chroma.
+            chroma = (hsv[:, :, 1].astype(np.uint16) * hsv[:, :, 2] + 127) // 255
+            colour[chroma < min_chroma] = 0
         cleaned = cv2.morphologyEx(colour, cv2.MORPH_CLOSE, self.kernel)
         cleaned = cv2.morphologyEx(cleaned, cv2.MORPH_OPEN, self.kernel)
         return colour, cleaned
@@ -77,8 +139,14 @@ class TennisDetector:
     def predict(self, image: np.ndarray, hsv: tuple[Any, Any] | None = None,
                 **kwargs: Any) -> list[Any]:
         """Detect balls; ``hsv`` overrides the bounds for a preview without caching the frame."""
+        return self.preview(image, hsv=hsv, **kwargs)[0]
+
+    def preview(self, image: np.ndarray, hsv: tuple[Any, Any] | None = None,
+                **kwargs: Any) -> tuple[list[Any], np.ndarray]:
+        """Return the detections and the exact pre-morphology colour mask."""
         o = self.options
         h, w = image.shape[:2]
+        side_margin = self._side_margin(w)
         if hsv is None:
             self._last_frame = (image.copy(), time.time(), float(kwargs.get("conf", 0.0)))
             with self._hsv_lock:
@@ -95,6 +163,8 @@ class TennisDetector:
             x, y, bw, bh = cv2.boundingRect(contour)
             # An incomplete silhouette gives an unreliable centre and grasp size.
             if x <= 0 or y <= 0 or x + bw >= w or y + bh >= h:
+                continue
+            if x < side_margin or x + bw > w - side_margin:
                 continue
             aspect = min(bw, bh) / max(bw, bh)
             perimeter = cv2.arcLength(contour, True)
@@ -137,4 +207,4 @@ class TennisDetector:
         )
         return [SimpleNamespace(obb=obb, boxes=[None] * count,
                                 masks=SimpleNamespace(data=masks.view(_Array)),
-                                names={0: str(o["class_name"])}, orig_shape=(h, w))]
+                                names={0: str(o["class_name"])}, orig_shape=(h, w))], colour

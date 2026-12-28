@@ -84,6 +84,16 @@ class CameraDriver(ABC):
     def set_exposure_us(self, exposure_us: float) -> None:
         raise NotImplementedError("Camera does not support manual exposure control")
 
+    def get_white_balance_controls(self) -> Optional[dict]:
+        """Return live white-balance values and limits, or None when unsupported."""
+        return None
+
+    def set_auto_white_balance(self, enabled: bool) -> None:
+        raise NotImplementedError("Camera does not support automatic white balance control")
+
+    def set_white_balance_k(self, kelvin: float) -> None:
+        raise NotImplementedError("Camera does not support manual white balance control")
+
     def warm_up(self, n_frames: int = 20) -> None:
         """Drop early frames while exposure settles."""
         for _ in range(n_frames):

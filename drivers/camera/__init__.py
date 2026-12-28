@@ -30,8 +30,12 @@ def make_camera(cfg: dict) -> CameraDriver:
     if "realsense" in cam_type:
         return RealsenseCamera(w, h, fps, calib_dir=calib_dir,
                                serial=cam_cfg.get("serial"), model=cam_type,
+                               record_path=cam_cfg.get("record_path"),
                                auto_exposure=cam_cfg.get("auto_exposure", True),
-                               exposure_us=cam_cfg.get("exposure_us"))
+                               exposure_us=cam_cfg.get("exposure_us"),
+                               auto_exposure_setpoint=cam_cfg.get("auto_exposure_setpoint"),
+                               auto_white_balance=cam_cfg.get("auto_white_balance"),
+                               white_balance_k=cam_cfg.get("white_balance_k"))
     else:
         raise ValueError(
             f"Unsupported camera type: {cam_type!r}\n"

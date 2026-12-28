@@ -31,7 +31,8 @@ def load_detector(cfg: dict[str, Any]) -> tuple[TennisDetector, dict[str, Any]]:
     return model, {
         "device": "cpu",
         "model_name": "opencv_tennis",
-        "conf": float(det_cfg.get("conf_threshold", 0.35)),
+        "conf": float(det_cfg["tennis"].get("conf_threshold",
+                                             det_cfg.get("conf_threshold", 0.35))),
     }
 
 

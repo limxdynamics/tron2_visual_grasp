@@ -3,19 +3,68 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import dist
 from typing import Any, Optional, Sequence
 
 import numpy as np
 
-from .detection import Detection
-from .ordinary_grasp import get_depth_mm
+from .grasp_geometry import get_depth_mm
+from .yolo_utils import YoloDetection
 
 
 @dataclass(frozen=True)
 class Target:
-    detection: Detection
+    detection: YoloDetection
     center_px: tuple[int, int]
     depth_m: Optional[float]
+
+
+def _center(detection: YoloDetection) -> tuple[int, int]:
+    x1, y1, x2, y2 = detection.bbox_xyxy
+    return ((x1 + x2) // 2, (y1 + y2) // 2)
+
+
+class ImageTargetLock:
+    """Rank every frame, or associate subsequent detections when locking is enabled."""
+
+    def __init__(self, max_step_ratio: float = 0.15, *, enabled: bool = True) -> None:
+        if not isinstance(enabled, bool):
+            raise ValueError("grasp_target_lock_enabled must be true or false")
+        if not 0 < max_step_ratio <= 1:
+            raise ValueError("target_lock_step_ratio must be in (0, 1]")
+        self.enabled = enabled
+        self.max_step_ratio = max_step_ratio
+        self.reset()
+
+    def reset(self) -> None:
+        self.last: Optional[Target] = None
+        self._neighbors: list[tuple[int, int]] = []
+
+    def select(self, detections: list[YoloDetection], depth_mm: Optional[np.ndarray],
+               classes: Sequence[str], priority: str, frame_width: int) -> Optional[Target]:
+        if not self.enabled or self.last is None:
+            selected = select_target(detections, depth_mm, classes, priority, frame_width)
+        else:
+            origin = self.last.center_px
+            limit = frame_width * self.max_step_ratio
+            matches = []
+            for detection in detections:
+                if detection.class_name != self.last.detection.class_name:
+                    continue
+                center = _center(detection)
+                step = dist(origin, center)
+                # Do not claim a detection better explained by a neighboring ball.
+                if step <= limit and all(step < dist(p, center) for p in self._neighbors):
+                    matches.append(detection)
+            if len(matches) != 1:
+                return None
+            selected = select_target(matches, depth_mm, classes, priority, frame_width)
+        if selected is not None:
+            self.last = selected
+            if self.enabled:
+                self._neighbors = [_center(d) for d in detections if d is not selected.detection
+                                   and d.class_name == selected.detection.class_name]
+        return selected
 
 
 def normalize_target_classes(value: Any) -> tuple[str, ...]:
@@ -41,7 +90,7 @@ def match_target_class(name: str, wanted: Sequence[str]) -> Optional[int]:
 
 
 def select_target(
-    detections: list[Detection],
+    detections: list[YoloDetection],
     depth_mm: Optional[np.ndarray],
     target_class: Any = None,
     priority: str = "nearest",
@@ -61,8 +110,7 @@ def select_target(
         rank = match_target_class(detection.class_name, wanted)
         if rank is None:
             continue
-        x1, y1, x2, y2 = detection.bbox_xyxy
-        center = ((x1 + x2) // 2, (y1 + y2) // 2)
+        center = _center(detection)
         depth = get_depth_mm(depth_mm, center[0], center[1], depth_roi_size) if depth_mm is not None else 0.0
         candidates.append((
             rank,

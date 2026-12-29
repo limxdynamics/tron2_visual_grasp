@@ -11,7 +11,7 @@ from web.console import MissionConsole
 from web.debug import WebDebug
 
 
-BASE_URL = "http://console.test"
+BASE_URL = "http://127.0.0.1:8888"
 SAME_ORIGIN = BASE_URL
 FOREIGN_ORIGIN = "http://evil.example"
 
@@ -107,6 +107,28 @@ class WebOriginTest(unittest.TestCase):
                 # No camera is bound, so the endpoint rejects the payload itself.
                 self.assertEqual(settings.status_code, 400)
 
+    def test_loopback_console_rejects_a_rebound_hostname(self) -> None:
+        rebound = "http://evil.example:8888"
+        response = self.client.post(
+            "/cmd/stop",
+            base_url=rebound,
+            headers={"Origin": rebound, "Sec-Fetch-Site": "same-origin"},
+        )
+        self.assertRejected(response)
+        self.assertIsNone(self.console.pop_command())
+
+        # Read-only responses must also not become readable through DNS rebinding.
+        response = self.client.get("/status", base_url=rebound)
+        self.assertRejected(response)
+
+    def test_loopback_allows_localhost_and_literal_loopback_hosts(self) -> None:
+        for base_url in ("http://localhost:8888", "http://127.0.0.1:8888"):
+            with self.subTest(base_url):
+                response = self.client.post(
+                    "/cmd/stop", base_url=base_url, headers={"Origin": base_url})
+                self.assertEqual(response.status_code, 204)
+                self.assertEqual(self.console.pop_command(), "stop")
+
     def test_legacy_set_and_click_endpoints_are_guarded(self) -> None:
         for path in ("/set/exposure/100", "/click/main/10/20"):
             with self.subTest(path):
@@ -172,6 +194,15 @@ class WebOriginTest(unittest.TestCase):
             "/native/claim", base_url=BASE_URL, headers={"Origin": SAME_ORIGIN})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(mission.claims, 2)
+
+    def test_lan_opt_in_accepts_a_lan_host(self) -> None:
+        lan = WebDebug(port=0, title="test", host="0.0.0.0")
+        client = lan.create_app().test_client()
+        base_url = "http://192.168.1.5:8888"
+        response = client.post(
+            "/cmd/stop", base_url=base_url, headers={"Origin": base_url})
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(lan.pop_command(), "stop")
 
 
 if __name__ == "__main__":

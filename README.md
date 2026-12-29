@@ -126,7 +126,7 @@ Launch everything with `./run.sh <command>`, never `python scripts/...` directly
 > Use the read-only `./run.sh pose` first. Never probe the protocol by commanding motion.
 > This check is **for the real robot only**; `demo` uses simulated hardware and never connects to the controller.
 
-> ⚠️ `dry-run`, `grasp --dry-run`, `demo`, `pose`, `detect`, `route-status`, `nav-map`, `route --offline`, `route-start --check` and `route-start --no-motion` do not drive the robot. Other commands or option combinations may move the base or arm; keep the emergency stop in hand. `shell` runs an arbitrary script, so whether it moves depends on that script.
+> ⚠️ `dry-run`, `grasp --dry-run`, `demo`, `vision`, `pose`, `detect`, `route-status`, `nav-map`, `route --offline`, `route-start --check` and `route-start --no-motion` do not drive the robot. Other commands or option combinations may move the base or arm; keep the emergency stop in hand. `shell` runs an arbitrary script, so whether it moves depends on that script.
 
 | Command | Purpose |
 |---------|---------|
@@ -134,7 +134,8 @@ Launch everything with `./run.sh <command>`, never `python scripts/...` directly
 | `detect` | Local-desktop camera + YOLO preview; left-click samples depth. It opens no web page and cannot be used from a desktop-less SSH session |
 | `home [--pose park\|ready\|watch] [--open-gripper] [--config PATH]` | Move the arm to `park` (default stow), `ready` (observe pose), or `mission.watch_joints`; `--open-gripper` opens the gripper first |
 | `calib [--config PATH]` | Automatically collect ArUco samples and solve hand-eye calibration; moves the arm |
-| `dry-run` | No TRON2 connection and no hand-eye calibration; camera-only detection and grasp-candidate estimation in the camera frame. It does not validate calibration, a base-frame grasp point or motion safety |
+| `dry-run` | No TRON2 connection and no hand-eye calibration; skips the approach arrival gate and performs one camera-only detection/candidate pass. It does not validate calibration, a base-frame grasp point or motion safety |
+| `vision [--web-port PORT] [--web-host HOST]` | Camera and web `/vision` preview only for exposure/white-balance tuning; no robot connection, no detection, and the page stays open with or without a ball |
 | `grasp` | Watch in place → approach → squat and grasp → stand up, repeating |
 | `demo [--cycles N] [--web-port PORT]` | Hardware-free simulation: the same watch → approach → squat → grasp → drop → stand mission with simulated TRON2 and wrist camera |
 | `route-status [--seconds N]` | Read-only route diagnostics as JSON (workspace, navigation processes, map catalog, optional live topics) |
@@ -157,7 +158,9 @@ Recommended first-run order:
 
 Current parameter values are in [config/default.yaml](config/default.yaml); this page describes behavior and intentionally does not duplicate tuning numbers. Historical tuning records are in [development notes](docs/development-notes.md).
 
-`dry-run` **is not a hand-eye calibration check**: it does not connect to the robot, load the hand-eye result under `config/calibration/`, solve a grasp pose in the arm-base frame or apply `min_base_x_m`. It checks the camera image, detections and camera-side geometry only. Calibration accuracy, the base-frame grasp point and motion safety still require a cleared area, the emergency stop and a low-speed real-robot test.
+`dry-run` **is not a hand-eye calibration check**: it does not connect to the robot, load the hand-eye result under `config/calibration/`, solve a grasp pose in the arm-base frame or apply `min_base_x_m`. It skips the visual approach/arrival gate, **but it still waits for a target in the watch camera**, then performs one wrist-camera candidate pass and exits. If no target ever appears, it waits on the watch view until Stop or Ctrl+C. It checks the camera image, detections and camera-side geometry only; calibration accuracy, the base-frame grasp point and motion safety still require a cleared area, the emergency stop and a low-speed real-robot test.
+
+For exposure/white-balance tuning use `./run.sh vision`: it opens only the camera and web page, does not detect or connect to the robot, and stays open with or without a ball in view.
 
 ### Terminology
 
@@ -167,7 +170,7 @@ Current parameter values are in [config/default.yaml](config/default.yaml); this
 | WBT | TRON2 whole-body control mode. It shares some arm topics but uses world coordinates; this project accepts only `separate` and refuses to start in WBT. |
 | accid | Robot identity string reported by the TRON2 controller (for example `WF_TRON2A_xxx` or `SF_...`), used to identify WF/SF chassis type. It is not a firmware version. |
 | SCAN | The route navigation stack's SCAN-Planner local planner, which publishes `/sdk_cmd_vel`. It is unrelated to this project's “full-court scan” arm-raised ball search. |
-| Dry-run | Two different things: `./run.sh dry-run` is camera-only perception with no robot; the route page's Dry-run uses real localization to run the task state machine without chassis-motion authorization or grasp hardware. |
+| Dry-run | Two different things: `./run.sh dry-run` skips the approach and runs one camera-only pass without a robot; the route page's Dry-run uses real localization to run the task state machine without chassis-motion authorization or grasp hardware. |
 | WF / SF | Wheel-Foot and Sole-Foot TRON2 configurations, with separate posture and navigation-profile settings. |
 
 ### Stopping and abnormal exits
@@ -178,7 +181,7 @@ A hard kill (`kill -9`), an abrupt SSH disconnect/hangup, or loss of power/netwo
 
 ### Web consoles
 
-`dry-run`, `grasp`, `demo`, `calib`, `route`, and `route-start` serve HTTP consoles only on
+`dry-run`, `grasp`, `demo`, `vision`, `calib`, `route`, and `route-start` serve HTTP consoles only on
 `127.0.0.1` by default and print the loopback URL. To view one from another
 machine, either forward the port over SSH (`ssh -L 8888:127.0.0.1:8888 user@robot`,
 use 8899 for the route console) or explicitly expose it with `--web-host 0.0.0.0`
@@ -186,8 +189,9 @@ use 8899 for the route console) or explicitly expose it with `--web-host 0.0.0.0
 authentication or TLS; use them only on a trusted isolated network. The route
 ownership token coordinates one operator and is not authentication. Console
 write/control endpoints reject cross-site browser requests identified by
-`Origin`/`Referer` or `Sec-Fetch-Site: cross-site`; this reduces cross-site
-request risk but does not replace authentication or network isolation.
+`Origin`/`Referer` or `Sec-Fetch-Site: cross-site`. When bound to loopback it
+also accepts only Host `localhost` or `127.0.0.1`, reducing DNS-rebinding risk.
+LAN mode still relies on network trust; these checks do not replace authentication.
 Do not browse untrusted sites in the same browser while a task is running, and
 do not expose a LAN-enabled console to an untrusted network.
 
@@ -260,7 +264,7 @@ Chinese text.
 |------|-------------------------|-------------|
 | Ordinary route (default) | Draw the route in the web page; `navigation.route_pickup.enabled: false`, no pick area needed | While following, the camera confirms a target, the route pauses, and the normal visual approach/squat/grasp runs. Targets are not filtered by map distance and need not be near the route; corridor target locking is off. |
 | Hand-drawn corridor pickup | Draw the route and set `navigation.route_pickup.enabled: true` with `half_width_m` | Camera, depth, hand-eye/TCP and fresh localization project the ball into map coordinates. Only balls within `half_width_m` of the **original route** are considered, and they are picked nearest-first by horizontal base-centre distance. |
-| Full-court scan | Draw a pick area and press “全场扫描”; uses `navigation.court_scan`, not `route_pickup.enabled` | Raises the arm to scan the court, projects balls and generates a route. During execution the route is only a search guide: any ball seen in the current view stops the route, and the nearest visible balls are picked regardless of the area or a 1 m corridor. |
+| Full-court scan | Draw a pick area and press “全场扫描”; uses `navigation.court_scan`, not `route_pickup.enabled` | Raises the arm, scans and generates a route. See the next section for prerequisites, authorization and pickup boundaries. |
 
 A route with a pick area follows full-court-scan rules; `route_pickup.enabled` only controls the hand-drawn corridor mode. Drawn no-go zones guide planning, not reactive collision avoidance during off-route pickup.
 
@@ -399,6 +403,9 @@ they are correct for your robot:
   requires valid eye-in-hand calibration, TCP feedback and a fresh map pose; it projects color
   detections using the configured ground plane rather than wrist depth.
   Loss of localization, missing calibration or an unreachable scan joint stops the scan.
+- **Real-robot authorization:** when starting with `./run.sh route`, pass `--allow-motion` and
+  confirm the scan in the web page; without authorization the scan button/API is rejected.
+  `route-start` allows real motion by default but still requires a per-scan web confirmation.
 
 At the end the arm tries to return to `mission.watch_joints`; do not treat “scan complete”
 as an arm-stowed state. Full-court scans use the drawn area and `robot_radius_m` clearance for initial planning only.
@@ -510,7 +517,7 @@ Web camera/watch/wrist/grasp-shot panels and the standalone detection preview
 show a yellow ROI outline, dimmed ignored sides and the retained width percentage.
 Disabling the ROI removes the overlay. Raw recordings remain unchanged.
 
-**Tuning on site**: `./run.sh detect` opens only a local OpenCV window and **does not provide `/vision`**. A desktop-less SSH session cannot use that window. `/vision` is provided by a web console: the `dry-run`, `grasp` and `demo` debug page (`http://127.0.0.1:8888`) and the `route` console (`http://127.0.0.1:8899`). For camera-only tuning without a robot, run `./run.sh dry-run --web-port 8888`, forward the port over SSH, and open `/vision`; `dry-run` never connects to TRON2. If you explicitly exposed a console to the LAN, use that host IP instead. Changes only last for the running process; copy good values back into the config.
+**Tuning on site**: `./run.sh detect` opens only a local OpenCV window and **does not provide `/vision`**. A desktop-less SSH session cannot use that window. `/vision` is provided by a web console: the `vision`, `dry-run`, `grasp` and `demo` debug page (`http://127.0.0.1:8888`) and the `route` console (`http://127.0.0.1:8899`). For continuous camera-only tuning run `./run.sh vision`: it opens only the camera and web page, never connects to TRON2, runs no detector, and stays open with or without a ball. Forward port 8888 over SSH and open the page. If you explicitly exposed a console to the LAN, use that host IP instead. Changes only last for the running process; copy good values back into the config.
 
 `camera.auto_exposure_setpoint` optionally sets the D405 automatic-exposure
 brightness target; the shipped value and measured notes are in
@@ -569,7 +576,7 @@ The entry point is [scripts/squat_grasp.py](scripts/squat_grasp.py). Both standa
 |-----|---------|
 | `watch_joints` | Arm joints while watching for a ball |
 | `detect_on_frames` / `detect_window_frames` | Frames with a ball in view before acting |
-| `grasp_target_lock_enabled` | Shipped as `false`: `grasp` and `dry-run` reselect by `mission.target_priority` on every watch and approach frame. With `centered`, another ball can win when it is closer to the image center column. `true` (or an older config without this key) restores image locking. Does not change `route` or wrist grasp selection. |
+| `grasp_target_lock_enabled` | Shipped as `false`: `grasp` and `dry-run` reselect by `mission.target_priority` on every watch frame, and `grasp` also reselects on approach frames. `dry-run` skips approach. With `centered`, another ball can win when it is closer to the image center column. `true` (or an older config without this key) restores image locking. Does not change `route` or wrist grasp selection. |
 | `approach` | Visual-servo approach; with `enabled: false` the base never moves and the ball must already be within reach of the squatted arm |
 | `posture` | SF height steps and pitch; `posture.wf` contains separate WF kneel/stand timings |
 | `drop_joints` | Drop pose |
@@ -788,7 +795,7 @@ run.sh                   launcher
 | Symptom | Fix |
 |---------|-----|
 | TRON2 connection timeout | Check `robot.tron2.robot_ip` / `port`; the host must be on the robot's subnet |
-| Balls missed or false detections | Watch `./run.sh detect` on a local desktop, or run `./run.sh dry-run` and tune exposure/white balance on the `/vision` page; then adjust `detection.conf_threshold` or the YOLO model (`detection.yolo.model`). `detect` has only a local OpenCV window, no web page, and cannot be used from a desktop-less SSH session |
+| Balls missed or false detections | Watch `./run.sh detect` on a local desktop, or run `./run.sh vision` and tune exposure/white balance on the `/vision` page; then adjust `detection.conf_threshold` or the YOLO model (`detection.yolo.model`). `detect` has only a local OpenCV window, no web page, and cannot be used from a desktop-less SSH session; use `vision` for continuous camera tuning |
 | `Marker not in view` during calibration | Move the marker into the camera view |
 | Grasps consistently offset | Recalibrate, or adjust `calibration.hand_eye_compensation_m` |
 | Ball near the image edge is ignored | Expected: border-touching balls are dropped and picked up again once closer |

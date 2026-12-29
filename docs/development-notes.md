@@ -117,3 +117,84 @@ shutdown remain in [the route SOP](route-startup-sop.md).
   TRON2 driver keeps tracking support when explicitly enabled. Tracking remains
   disabled by default for single-localization grasps, and drivers without a
   servo implementation keep the blocking grasp path.
+
+## Route navigation and corridor implementation notes
+
+The operator-facing route workflow and safety boundaries stay in the README; this
+section records the implementation details that used to make that page much longer.
+
+- **External stack.** Navigation uses LimX `tron2-navigation-ros2` (ROS 2 Humble on
+  the robot Orin NX): RoboSense LiDAR → FAST-LIO localization → PCT global planner →
+  SCAN-Planner local planner. FAST-LIO and PCT live in separate GPL companion
+  repositories and run as separate processes. Build the stack with
+  `./install.sh full-nx` and point `navigation.ros2.navigation_root` at it.
+- **Process ownership.** The web app starts and stops the stack per map via
+  `run_fast_lio_navigation_humble.sh`, explicitly passing `LOCALIZATION_MAP`,
+  `PCT_TOMOGRAM`, `CHASSIS_OUTPUT_MODE=off` and `START_PAUSED=true`. The stack's own
+  chassis WebSocket bridge remains off.
+- **ROS 2 bridge.** `navigation/ros_bridge.py` is run by the system `/usr/bin/python3`
+  after sourcing `/opt/ros/humble/setup.bash`; the conda environment never imports
+  `rclpy`. It subscribes to `/pose_stamped` and `/sdk_cmd_vel`, and publishes
+  `/pct_path` (the drawn route densified as SCAN's reference path),
+  `/scan_planner/pause`, `/navigation/cancel` and `/initialpose`. `ROS_DOMAIN_ID`
+  defaults to 26 (`navigation.ros2.domain_id`).
+- **Single motion writer.** SCAN's `/sdk_cmd_vel` reaches the base only through
+  `RouteMotionGate` via the TRON2 WebSocket `request_twist`, after `--allow-motion`
+  and explicit web confirmation. A second `/sdk_cmd_vel` subscriber blocks motion.
+  During WF kneel/stand the gate releases the base and stops sending velocity.
+- **Route execution.** `NavRouteClient` and `RouteExecutor` execute the legs: go to A
+  when farther than `approach_threshold_m`, outbound, return, endpoint dwell, round
+  trips, and rejoining the original segment after a pause. The safety gates are task
+  lease, pose freshness (`pose_timeout_s`), pose-stamp age
+  (`pose_stamp_age_limit_s`; `null` disables it when the LiDAR clock is not synced
+  with the NX), SCAN command timeout (`cmd_timeout_s`) → zero velocity, and stack or
+  bridge exit → fault with no automatic recovery.
+- **Scan timing log.** Active route detection uses each new camera frame with no
+  extra 50 ms delay. Every ~1 s of active detection the terminal (`web.log` for
+  `route-start`) prints `[RouteScan]` with active FPS and mean frame wait, detector
+  time and full cycle time in ms. Skipped scans and pickup time are excluded; this is
+  not the browser preview frame rate.
+
+### Hand-drawn corridor pickup details
+
+`navigation.route_pickup.enabled` is off by default. When enabled for a drawn route
+without a pick area, it overrides `mission.target_priority` and crouched multi-pick
+for that mode only; the `grasp` entry is unchanged. In the standing watch view it
+keeps targets with valid depth within `half_width_m` of the **original confirmed
+polyline**, projects them to map coordinates using camera intrinsics, hand-eye/TCP
+and a fresh full map pose, and ranks them by horizontal metric distance from the
+base center. Image centering, confidence and optical-axis depth are not the ranking
+key. Missing depth never falls back to blind image-based creep; candidate counts and
+missing/out-of-corridor counts are shown in the vision status.
+
+The target is locked before approach and during wrist grasp localization; target
+loss, ambiguous matching or leaving the corridor stops that approach. By default a
+successful wrist solve fixes the grasp pose for the whole arm motion without further
+detection. Explicit arm tracking keeps the same target lock and does not treat target
+loss as permission for blind near-field commit.
+
+Each ball gets its own approach → stop → squat → grasp → drop → stow arm → stand
+cycle, then the current view is re-ranked. Batch pickup ends and returns to the
+original route when no eligible ball remains, the target is lost or the movement
+boundary is reached. It reuses `mission.drop_joints` and its side-selection settings
+(alternating sides by default); both sweep/drop sides must be safe and the drop pose
+must be calibrated for the intended receptacle.
+
+The corridor boundary applies to the base **center**, not the full footprint, and the
+reference line never shifts to the latest pickup. The center must be inside the soft
+corridor at start; pickup is not inserted while initially going to A or while
+rejoining the line. Before every commanded move the motion gate checks fresh pose,
+route identity and predicted trajectory; approaching a boundary sends zero velocity
+and ends that approach, while a real center outside the corridor or stale localization
+faults the task. Rejoining keeps the original route ID, direction and segment and does
+not restart from A.
+
+The blue page band is the allowed center corridor
+(`navigation.route_pickup.half_width_m`); the green overlay is nominal search
+coverage. `stop_margin_m` and `prediction_s` are software limits, not a measured
+braking guarantee; validate localization error, braking inertia and control latency
+on site and reduce half-width or speed if needed. `arm_base_in_body` is the measured
+transform from the hand-eye arm base to the navigation body frame; do not use arm
+coordinates directly as map coordinates. Changes take effect after stopping the task,
+restarting `./run.sh route --allow-motion`, refreshing the page, reacquiring control
+and re-confirming the route; an old task is not resumed automatically.

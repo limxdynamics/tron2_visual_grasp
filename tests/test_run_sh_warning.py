@@ -49,6 +49,7 @@ class RunShWarningTest(unittest.TestCase):
     def test_non_motion_commands_do_not_warn(self):
         for args in (
             ("dry-run",),
+            ("vision",),
             ("grasp", "--dry-run"),
             ("demo",),
             ("pose",),

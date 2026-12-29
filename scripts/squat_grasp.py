@@ -223,7 +223,7 @@ def main() -> int:
                 return 0
 
             approach_cfg = mission_cfg.get("approach") or {}
-            if approach_cfg.get("enabled", False):
+            if approach_cfg.get("enabled", False) and not args.dry_run:
                 if not run_approach(
                     watch_camera, detect,
                     robot,
@@ -245,6 +245,8 @@ def main() -> int:
                         return 3
                     stop.wait(cycle_delay_s)
                     continue
+            elif args.dry_run and approach_cfg.get("enabled", False):
+                print("[Mission] dry-run: skipping the approach arrival gate")
 
             if stop_requested(stop, web):
                 return 0

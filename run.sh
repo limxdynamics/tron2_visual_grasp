@@ -45,6 +45,7 @@ Commands:
   route-start  One-command preflight + web startup; --check inspects only
   nav-map    Navigation map catalog: list | add <map> | check <map>
   dry-run    Perception only, never drives the robot
+  vision     Camera-only web preview for exposure/white balance; no robot connection
   calib      Automatic eye-in-hand calibration capture and solve
   detect     Object detection preview
   home       Move the arm to a resting pose, then exit
@@ -56,6 +57,7 @@ All extra options are passed straight through to the underlying script.
 Examples:
   ./run.sh demo              # then open http://localhost:8888/
   ./run.sh dry-run
+  ./run.sh vision
   ./run.sh route --offline
   ./run.sh grasp --grasp-timeout 30
   ./run.sh home --pose ready
@@ -80,6 +82,7 @@ case "${command}" in
     route-start) script="scripts/route_start.py" ;;
     nav-map)  script="scripts/nav_map.py" ;;
     dry-run)  script="scripts/squat_grasp.py"; args+=(--dry-run) ;;
+    vision)   script="scripts/vision_preview.py" ;;
     calib)    script="scripts/collect_handeye_eih.py" ;;
     detect)   script="scripts/object_detection.py" ;;
     home)     script="scripts/home_arm.py" ;;
@@ -125,7 +128,7 @@ export PYTHONUNBUFFERED=1
 cd "${PROJECT_ROOT}"
 warn_motion=1
 case "${command}" in
-    dry-run|demo|pose|detect|route-status|nav-map)
+    dry-run|vision|demo|pose|detect|route-status|nav-map)
         warn_motion=0
         ;;
     grasp)

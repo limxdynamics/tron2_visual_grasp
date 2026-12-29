@@ -36,7 +36,13 @@ releases yet; the current state is tracked under **Unreleased**.
 
 - Console write/control endpoints now reject cross-site browser requests using
   `Origin`, `Referer` and `Sec-Fetch-Site`, covering the legacy grasp debug
-  commands, `/vision/settings`, click/set controls, and the route console.
+  commands, `/vision/settings`, click/set controls, and the route console. A
+  loopback-bound console also accepts only `localhost`/`127.0.0.1` Host names,
+  blocking DNS-rebinding requests.
+- `dry-run` now skips the visual approach/arrival gate and goes directly from
+  watch detection to one wrist-camera perception pass. A new `./run.sh vision`
+  command opens only the camera and `/vision` web panel for continuous
+  exposure/white-balance tuning without a robot or detector.
 - Arm-driving CLI entry points handle a normal `SIGTERM` (`kill <PID>`) by
   unwinding through the same cleanup path as Ctrl+C. Repeated SIGTERM signals
   are ignored while cleanup is running; `kill -9` and broken SSH sessions still

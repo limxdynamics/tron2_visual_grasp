@@ -41,6 +41,13 @@ def _netloc(url: str) -> str | None:
         return None
 
 
+def _hostname(host: str) -> str | None:
+    try:
+        return (urlsplit(f"//{host}").hostname or "").lower().rstrip(".") or None
+    except ValueError:
+        return None
+
+
 def is_cross_origin_request(request: Any) -> bool:
     """Return whether browser provenance headers point at another origin.
 
@@ -59,12 +66,14 @@ def is_cross_origin_request(request: Any) -> bool:
     return request.headers.get("Sec-Fetch-Site") == "cross-site"
 
 
-def register_same_origin_guard(app: Flask) -> None:
-    """Reject cross-site state-changing requests before any console route runs."""
+def register_same_origin_guard(app: Flask, *, allowed_hosts: set[str] | None = None) -> None:
+    """Reject disallowed Host names and cross-site state-changing requests."""
     from flask import jsonify, request
 
     @app.before_request
     def same_origin_guard():
+        if allowed_hosts is not None and _hostname(request.host) not in allowed_hosts:
+            return jsonify(error="Host not allowed"), 403
         if request.method in _STATE_CHANGING_METHODS and is_cross_origin_request(request):
             return jsonify(error="Cross-origin request rejected"), 403
 
@@ -158,7 +167,10 @@ class Console(ABC):
         from flask import Flask, Response
 
         app = Flask(type(self).__module__)
-        register_same_origin_guard(app)
+        # A loopback-only console must not accept a DNS name rebound to 127.0.0.1.
+        allowed_hosts = ({"localhost", LOOPBACK_HOST}
+                         if self.host == LOOPBACK_HOST else None)
+        register_same_origin_guard(app, allowed_hosts=allowed_hosts)
         self.vision.register(app)
 
         @app.get("/snapshot/<view>")

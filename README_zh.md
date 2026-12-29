@@ -122,7 +122,7 @@ GitHub Actions 会在每次 push 和 pull request 时运行完整测试和一组
 > 确认前只运行 `./run.sh pose`，不要试发运动指令来判断版本。
 > 这一步**仅真机需要**；`demo` 使用模拟机械臂，不连接真实控制器，不需要选择或验证 ServoP 协议。
 
-> ⚠️ `dry-run`、`grasp --dry-run`、`demo`、`pose`、`detect`、`route-status`、`nav-map`、`route --offline`、`route-start --check` 和 `route-start --no-motion` 不会驱动机器人。其余命令或参数组合可能行走或挥臂，请始终手握急停；`shell` 可运行任意脚本，是否运动取决于该脚本。
+> ⚠️ `dry-run`、`grasp --dry-run`、`demo`、`vision`、`pose`、`detect`、`route-status`、`nav-map`、`route --offline`、`route-start --check` 和 `route-start --no-motion` 不会驱动机器人。其余命令或参数组合可能行走或挥臂，请始终手握急停；`shell` 可运行任意脚本，是否运动取决于该脚本。
 
 | 命令 | 作用 |
 |------|------|
@@ -130,7 +130,8 @@ GitHub Actions 会在每次 push 和 pull request 时运行完整测试和一组
 | `detect` | 本机桌面预览：相机 + YOLO 检测，左键点击读取深度。不打开网页，无桌面的 SSH 会话无法使用 |
 | `home [--pose park\|ready\|watch] [--open-gripper] [--config 路径]` | 机械臂移动到 `park`（默认收臂）、`ready`（观察位）或 `mission.watch_joints`；`--open-gripper` 先开爪 |
 | `calib [--config 路径]` | 自动采集 ArUco 样本并求解手眼标定；会自动移动机械臂 |
-| `dry-run` | 不连接 TRON2、不读取手眼标定，仅用相机做检测和相机坐标系下的抓取候选估计；不能验证标定、基座抓取点或运动安全 |
+| `dry-run` | 不连接 TRON2、不读取手眼标定，跳过靠近到位判断，仅做一轮相机侧检测和抓取候选估计；不能验证标定、基座抓取点或运动安全 |
+| `vision [--web-port 端口] [--web-host 地址]` | 只开相机和网页 `/vision`，用于调曝光/白平衡；不连接机器人，不做检测，画面里有无球都可保持打开 |
 | `grasp` | 原地观察 → 靠近 → 下蹲抓取 → 站起，循环执行 |
 | `demo [--cycles N] [--web-port PORT]` | 无硬件仿真：用模拟 TRON2 和腕部相机运行相同的观察 → 靠近 → 下蹲 → 抓取 → 投放 → 站起流程 |
 | `route-status [--seconds N]` | 巡线只读 JSON 诊断（工作区、导航进程、地图目录，可选实时话题监听） |
@@ -145,7 +146,7 @@ GitHub Actions 会在每次 push 和 pull request 时运行完整测试和一组
 ./run.sh demo          # 1. 无硬件仿真
 ./run.sh pose          # 2. 确认能连上机器人
 ./run.sh detect        # 3. 在本机桌面确认网球能被稳定识别
-./run.sh dry-run       # 4. 只用相机确认检测和相机侧抓取候选；不验证标定
+./run.sh dry-run       # 4. 跳过靠近，只做一轮相机侧检测/候选；不验证标定
 ./run.sh calib         # 5. 手眼标定（首次必做，会移动机械臂）
 ./run.sh grasp         # 6. 清场后在急停下实际抓取
 ./run.sh route-start   # 7. 巡线拾取（见第 7 节）
@@ -153,7 +154,9 @@ GitHub Actions 会在每次 push 和 pull request 时运行完整测试和一组
 
 当前参数值见 [config/default.yaml](config/default.yaml)；本页说明行为，不重复抄录调参数值。历史调参记录见[开发记录](docs/development-notes.md)。
 
-`dry-run` **不能替代手眼标定验收**：它不连接机器人、不加载 `config/calibration/` 下的手眼结果，也不解算机械臂基座坐标系下的抓取位姿或检查 `min_base_x_m`。它能检查的是相机画面、检测候选和相机侧几何；标定是否正确、基座抓取点和运动安全仍要在清场并握好急停的条件下做实机低速验收。
+`dry-run` **不能替代手眼标定验收**：它不连接机器人、不加载 `config/calibration/` 下的手眼结果，也不解算机械臂基座坐标系下的抓取位姿或检查 `min_base_x_m`。它会跳过视觉靠近的到位判断，**但仍要在观察相机里先看到球**，然后做一轮腕部相机候选检测并退出；没有球时会停在观察画面等待，直到按停止或 Ctrl+C。它能检查的是相机画面、检测候选和相机侧几何；标定是否正确、基座抓取点和运动安全仍要在清场并握好急停的条件下做实机低速验收。
+
+只调相机曝光/白平衡请用 `./run.sh vision`：它只打开相机和网页，不做检测，也不连接机器人，画面里有无球都能保持运行。
 
 ### 术语表
 
@@ -163,7 +166,7 @@ GitHub Actions 会在每次 push 和 pull request 时运行完整测试和一组
 | WBT | TRON2 的全身控制模式。它与普通臂共用部分话题，但使用世界坐标；本工程只接受 `separate`，检测到 WBT 会拒绝启动。 |
 | accid | TRON2 控制器上报的机器人身份字符串（如 `WF_TRON2A_xxx`、`SF_...`），用于识别 WF/SF 机型；它不是固件版本号。 |
 | SCAN | 巡线导航栈的 SCAN-Planner 局部规划器，输出 `/sdk_cmd_vel`。它与本页的“全场扫描”（抬臂寻找网球的视觉功能）不是同一个概念。 |
-| Dry-run | 两个入口不同：`./run.sh dry-run` 只做相机侧感知，不连接机器人；巡线网页的 Dry-run 演练使用真实定位跑任务状态机，但不授权底盘运动，也不初始化抓取硬件。 |
+| Dry-run | 两个入口不同：`./run.sh dry-run` 跳过靠近，先等观察相机看到球，再做一轮腕部相机候选检测，不连接机器人；巡线网页的 Dry-run 演练使用真实定位跑任务状态机，但不授权底盘运动，也不初始化抓取硬件。 |
 | WF / SF | 轮足（Wheel-Foot）和平足（Sole-Foot）构型；姿态与导航限速按机型分别配置。 |
 
 ### 停止与异常退出
@@ -174,13 +177,15 @@ GitHub Actions 会在每次 push 和 pull request 时运行完整测试和一组
 
 ### 网页控制台
 
-`dry-run`、`grasp`、`demo`、`calib`、`route`、`route-start` 默认只在 `127.0.0.1` 监听并打印本机地址。
+`dry-run`、`grasp`、`demo`、`vision`、`calib`、`route`、`route-start` 默认只在 `127.0.0.1` 监听并打印本机地址。
 要从另一台电脑打开，优先使用 SSH 端口转发（例如
 `ssh -L 8888:127.0.0.1:8888 user@robot`，巡线控制台用 8899），或显式传入
 `--web-host 0.0.0.0`（也可设 `mission.web_host` / `navigation.web_host`）开放到局域网。
 开放后的页面没有用户认证和 TLS，只能在可信隔离网络使用；巡线页面的控制令牌只用于
 单一任务所有者协调，不是身份认证。控制台会拒绝带有跨站 `Origin`/`Referer` 或
-`Sec-Fetch-Site: cross-site` 的来源对写入/控制接口的请求；这降低跨站请求风险，但不能替代身份认证和网络隔离。
+`Sec-Fetch-Site: cross-site` 的来源对写入/控制接口的请求；回环绑定时还只接受 Host 为
+`localhost` 或 `127.0.0.1` 的请求，以降低 DNS rebinding 风险。开放到局域网后仍依赖可信网络隔离；
+这些检查不能替代身份认证。
 任务运行时不要在同一浏览器中访问不可信网站，也不要把开放到局域网的页面暴露给不受信网络。
 
 ### 无硬件仿真 Demo
@@ -254,9 +259,9 @@ ROI 在 `max_det` 截断前过滤整个候选，不裁图、不改变检测与�
 网页相机/观察/腕部/抓取快照，以及独立检测预览会显示黄色 ROI 框、
 压暗的左右忽略区和保留宽度百分比。关闭 ROI 后不再显示；原始录像保持不变。
 
-**现场调参**：`./run.sh detect` 只在本机桌面打开 OpenCV 窗口，**不提供 `/vision` 页面**；无桌面的 SSH 会话不能使用这个窗口。`/vision` 由网页控制台提供：`dry-run`、`grasp`、`demo` 的调试页（默认 `http://127.0.0.1:8888`）和 `route` 的巡线控制台（默认 `http://127.0.0.1:8899`）。如果显式开放了局域网访问，改用主机 IP。调节只对当前进程有效，确认合适后把数值写回配置文件。
+**现场调参**：`./run.sh detect` 只在本机桌面打开 OpenCV 窗口，**不提供 `/vision` 页面**；无桌面的 SSH 会话不能使用这个窗口。`/vision` 由网页控制台提供：`vision`、`dry-run`、`grasp`、`demo` 的调试页（默认 `http://127.0.0.1:8888`）和 `route` 的巡线控制台（默认 `http://127.0.0.1:8899`）。如果显式开放了局域网访问，改用主机 IP。调节只对当前进程有效，确认合适后把数值写回配置文件。
 
-只有相机、没有机器人时，可用 `./run.sh dry-run --web-port 8888` 打开 8888 调试页，再通过 SSH 端口转发打开 `/vision`；它不连接 TRON2，所以适合只调曝光和白平衡。需要同时观察机器人姿态时再用 `grasp`，但 `grasp` 可能驱动底盘和机械臂。
+只想调节相机曝光/白平衡时，运行 `./run.sh vision`：它只打开相机和网页，不连接机器人、不做检测，画面里有没有球都不会自行退出；通过 SSH 端口转发打开页面即可。`dry-run` 会在一次感知后退出，不适合持续调参。
 
 `camera.auto_exposure_setpoint` 可选地设置 D405 自动曝光的目标亮度；当前值和实测
 说明见 [config/default.yaml](config/default.yaml)。它要求 RealSense 高级模式已启用，
@@ -458,42 +463,24 @@ WF 站跪回包须与请求 GUID 匹配且 `result` 为 `success`。这只表示
 |------|----------------|--------------|
 | 普通巡线（默认） | 网页手绘路线；`navigation.route_pickup.enabled: false`，不需要画拾取区 | 沿路线行驶时由相机发现并确认目标后停车，再用普通视觉靠近/下蹲抓取。不按地图距离筛选，球不必在路线附近；不启用走廊目标锁定。 |
 | 手画路线走廊拾取 | 网页手绘路线，并设 `navigation.route_pickup.enabled: true`，配合 `half_width_m` | 相机、深度、手眼/TCP 与新鲜定位把球换到地图坐标；只考虑距**原始路线**左右各 `half_width_m` 内的球，按底盘中心水平距离由近到远逐球拾取。 |
-| 全场扫描 | 网页画拾取区并点「全场扫描」；使用 `navigation.court_scan`，不需要打开 `route_pickup.enabled` | 先抬臂扫描全场、投影网球并生成路线；执行时路线只作找球参考，当前视野内发现球即停车，按当前视野就近拾取，不限制球在拾取区内或距路线 1 m。 |
+| 全场扫描 | 网页画拾取区并点「全场扫描」；使用 `navigation.court_scan`，不需要打开 `route_pickup.enabled` | 抬臂扫描并生成路线；前置条件、授权和拾取边界见下节。 |
 
 一条路线带有拾取区时按全场扫描规则执行；`route_pickup.enabled` 只控制手绘路线的走廊拾取。画定禁区用于规划路线，不是偏离路线拾球时的实时避障。
 
-巡线导航使用 LimX 开源 [tron2-navigation-ros2](https://github.com/limxdynamics/tron2-navigation-ros2)
-（运行在机器人 Orin NX `10.192.1.3` 的 ROS 2 Humble 上）：RoboSense 雷达驱动 → FAST-LIO 定位 →
-PCT 全局规划 → SCAN-Planner 局部规划（实时避障）。用其 `./install.sh full-nx` 编译，
-检出路径填在 `navigation.ros2.navigation_root`。FAST-LIO 和 PCT 分别来自 GPL 伴随仓库
-`tron2-navigation-fastlio-gpl`、`tron2-navigation-pct-gpl`，作为独立进程运行，不属于本仓库。
+巡线使用 LimX 开源 [tron2-navigation-ros2](https://github.com/limxdynamics/tron2-navigation-ros2)
+（ROS 2 Humble，运行在 Orin NX 本机，安装与建图见 SOP）。网页按地图启停导航栈，栈自带底盘桥保持关闭；
+`/sdk_cmd_vel` 只经唯一运动门 [RouteMotionGate](route/motion.py) 以 `request_twist` 下发，需
+`--allow-motion` 和网页明确确认，存在第二个 `/sdk_cmd_vel` 订阅者时拒绝运动。任务租约、位姿新鲜度、
+SCAN 超时、栈/桥退出会停车或转故障且不自动恢复；WF 站跪期间释放底盘。导航进程、ROS 话题、桥接与
+分段执行细节见[开发记录](docs/development-notes.md)。
 
-- 网页按地图自行启停导航栈（`run_fast_lio_navigation_humble.sh`，显式传入 `LOCALIZATION_MAP` /
-  `PCT_TOMOGRAM`，`CHASSIS_OUTPUT_MODE=off`、`START_PAUSED=true`）；导航栈自带的底盘 WebSocket 桥保持关闭。
-- ROS 2 经子进程桥 [navigation/ros_bridge.py](navigation/ros_bridge.py) 访问：source `/opt/ros/humble/setup.bash`
-  后用系统 `/usr/bin/python3` 运行，conda 环境从不导入 `rclpy`。订阅 `/pose_stamped`、`/sdk_cmd_vel`；
-  发布 `/pct_path`（手绘路线加密后作为 SCAN 参考路径）、`/scan_planner/pause`（电平触发）、
-  `/navigation/cancel` 和 `/initialpose`。`ROS_DOMAIN_ID` 默认 26（`navigation.ros2.domain_id`）。
-- SCAN 的 `/sdk_cmd_vel` 只经唯一运动门 [RouteMotionGate](route/motion.py) 通过 TRON2 WebSocket
-  `request_twist` 下发，且须 `--allow-motion` 和网页明确确认。存在第二个 `/sdk_cmd_vel` 订阅者
-  （如带底盘桥运行的 LimX `navi.sh nav`）时拒绝运动。
-- [NavRouteClient](navigation/client.py) 与 [RouteExecutor](navigation/executor.py) 执行各段：
-  离 A 超过 `approach_threshold_m` 时先前往 A、去程、回程、端点停留、往返，暂停后回到原线段。
-  安全门禁：任务租约、位姿新鲜度（`pose_timeout_s`）、位姿时间戳年龄（`pose_stamp_age_limit_s`，
-  雷达时钟未与 NX 同步时可设 `null` 关闭）、SCAN 速度超时（`cmd_timeout_s`）→ 零速、
-  导航栈/桥接退出 → 故障；不自动恢复。
-
-巡线拾取与纯视觉模式共用下蹲流程。WF 跪下和站起期间，速度门释放底盘，暂停发送速度指令。
 入口为 `./run.sh route`，在 8899 控制台提供专用路线页面（默认仅本机监听）。
 
 完整流程：网页选图定位 → 点选折线、设速、确认 → 巡线检测 → 发现球后暂停并确认停车 →
 视觉靠近/下蹲抓取投放/收臂起身 → 检查定位和姿态 → 回到原有序线段继续。支持单程、
 有限往返和持续往返；仅就地投放。
 
-巡线找球按相机新帧运行，每帧识别后不额外等待 50 ms。每累计约 1 秒实际检测时间，
-终端（`route-start` 的 `web.log`）输出 `[RouteScan]`：`fps` 为巡线检测帧率，
-`frame_wait_ms`、`detect_ms`、`cycle_ms` 分别为每帧平均取帧等待（含复制）、检测（含前后处理）及整轮耗时。
-未运行检测的时间以及停车抓取时间不计入，不代表网页预览帧率。
+终端（`route-start` 的 `web.log`）会输出 `[RouteScan]` 检测统计，字段定义见[开发记录](docs/development-notes.md)。
 
 ### 全场扫描前置条件与拾取边界
 
@@ -512,6 +499,7 @@ PCT 全局规划 → SCAN-Planner 局部规划（实时避障）。用其 `./ins
   拾取区和禁区留余量。当前默认值为 `0`，等于没有确认外廓余量；必须按实车测量后填写。
 - 机器人需站在球场长边、保持站立并已获得稳定定位；扫描要求有效的眼在手标定、TCP 反馈和
   新鲜地图姿态。距离由彩色视线与配置的地面求交得到，不使用腕部深度。定位丢失、手眼标定缺失或任一关节不可达时，扫描会报错并停止。
+- **实车授权**：用 `./run.sh route` 启动时必须带 `--allow-motion`，并在网页确认扫描；未授权时扫描按钮或接口会被拒绝。`route-start` 默认允许实车，但仍需网页逐次确认。
 
 扫描结束后先尝试降回 `mission.watch_joints`，再按关闭流程退出；不要把“扫描完成”当成机械臂已收臂。
 
@@ -523,36 +511,15 @@ PCT 全局规划 → SCAN-Planner 局部规划（实时避障）。用其 `./ins
 请给框内外都留出安全空间。画定禁区用于规划路线，不是偏离路线捡球时的实时避障。
 
 **手画路线走廊拾取**（`navigation.route_pickup.enabled: true`）：默认关闭；开启后才使用下述原路线走廊。
-此拾取模式覆盖 `mission.target_priority` 和蹲姿连续拾取设置，即使前者为 `centered`，
-巡线拾取也按底盘水平实际距离选最近球，全程锁定，逐球起身后重新排序。
-
-1. 在站姿观察视野中，仅保留有有效深度、且位于**原始确认折线左右各 1 m** 内的球。
-   通过相机内参、现有手眼标定、机械臂 TCP 和新鲜完整地图姿态换算到 map 坐标，
-   按球到当前底盘中心的**水平米制距离**由近到远排序，不按画面居中、置信度或单独光轴深度排序。
-   无深度不回退到“凭图像向前走”；候选数量、无深度/越界数量和排序距离会显示在视觉状态中。
-2. 锁定一颗后才靠近；靠近和腕部抓取定位时都匹配同一 map 目标，不因为另一颗球更居中而切换。
-   丢失、匹配歧义或目标离开走廊会停止本次靠近。默认腕部定位成功后固定抓取位姿，
-   伸手期间不再检测；若显式启用机械臂跟踪，仍匹配同一目标且不以目标丢失作为盲目提交依据。
-3. 每颗球单独执行“靠近 → 停稳 → 下蹲 → 抓取 → 原有投放 → 收臂起身”。
-   **复用 `mission.drop_joints`，默认 `drop_alternate_side: true`，左右交替而非随机投放。**
-   是否真正投到身上的筐仍取决于已标定的原投放动作，左右两侧扫掠/投放空间都必须安全。
-4. 起身后重新观察当前视野，按当前位置重新排序剩余合规球，继续下一颗；
-   无球、失去锁定或靠近受边界限制时结束本轮并回到原路线。成功投放逐颗计数。
-   刚尝试过的位置短时抑制，避免立即重复追同一颗；匹配范围内无法区分的球不冒险替换目标。
-5. 1 m 限制作用于**底盘中心**，不是车身外轮廓。参照线始终是原路线，不随每次拾取位置平移。
-   启动时中心需在走廊软边界内；初始前往 A 或正在回线时不插入捡球。
-   运动门每次发送移动命令前检查新鲜位姿、路线身份、预测轨迹；
-   靠近将越界时先发零速并结束靠近，真实中心已越界或定位失效时故障停车。
-   回线仍保留原 route_id、方向、线段，不重新从 A 开始。
-
-页面蓝色带是允许的中心走廊（宽度由 `navigation.route_pickup.half_width_m` 决定），绿色仍是名义预计搜索覆盖，两者不同。
-`stop_margin_m` / `prediction_s` 用于提前拦截软件命令，当前值见 `config/default.yaml`；
-**这不是物理防越界保证**，实际定位误差、底盘制动惯性及控制延迟必须现场验证，必要时缩小半宽/速度。
-`arm_base_in_body` 明确表示手眼“机械臂基座”到导航“机身坐标”的安装变换，当前保持原工程的同基座约定；
-若实际安装不同，必须填入测量值，不可把机械臂坐标直接当 map 坐标。
-
-修改走廊拾取配置后，正常停任务并重启 `./run.sh route --allow-motion`、
-刷新页面、重新取得控制权和确认路线即可生效，不自动恢复旧任务。
+此模式覆盖 `mission.target_priority` 和蹲姿连续拾取设置。只考虑有有效深度、位于**原始确认折线**
+左右各 `half_width_m` 内的球，换算到 map 后按底盘中心水平距离由近到远逐球拾取；无深度、匹配歧义、
+目标丢失或越界时停止本次靠近，不盲走。每颗球执行独立的“靠近 → 停稳 → 下蹲 → 抓取 → 投放 → 收臂起身”，
+**复用 `mission.drop_joints`，默认 `drop_alternate_side: true`；左右两侧扫掠/投放空间都必须安全。**
+蓝色带是底盘中心走廊，绿色是名义覆盖，两者不同；1 m 限制作用于中心，不是车身外轮廓，也不随拾取位置平移。
+启动、前往 A 或回线时不插入捡球。`stop_margin_m` / `prediction_s` 只是软件余量，不是物理防越界保证；
+实际定位误差、制动惯性和控制延迟必须现场验证，必要时缩小半宽/速度。`arm_base_in_body` 不一致时必须实测填入。
+修改后正常停止并重启 `./run.sh route --allow-motion`、刷新页面、取得控制权并重新确认路线。
+目标锁定、逐球排序、回线和安全门的实现细节见[开发记录](docs/development-notes.md)。
 
 ### 启动概览
 
@@ -622,22 +589,8 @@ cd tron2_visual_grasp
 - SDK 断开、导航栈/桥接退出、位姿过期、相机没有新帧、姿态恢复失败、任务阶段超时或任务租约失效仍停止任务；
   不靠旧图像/旧速度继续巡线，不自动从 fault 恢复。**关网页不再是停止方式**：
   正常结束应点“停止”，危险时使用硬件急停。
-- `RouteMotionGate` 是底盘速度的唯一写入者，在 SCAN 输出与视觉靠近间切换，两者都沿用 `request_twist`。
-  其他独立遥控/导航/SDK 客户端仍必须隔离或由已验证的硬件仲裁处理。
-  软件零速不替代硬件制动、命令超时和急停验收。
-
-配置位于 `navigation.ros2`（完整注释见 [config/default.yaml](config/default.yaml)）：
-
-- `navigation_root` / `ros_setup` / `system_python` / `domain_id`：导航工作区、ROS 2 环境脚本、
-  桥接用系统 Python 和 `ROS_DOMAIN_ID`。
-- `pose_timeout_s` / `pose_stamp_age_limit_s` / `cmd_timeout_s`：位姿新鲜度、位姿时间戳年龄和 SCAN 速度超时。
-- `localization_timeout_s` / `stack_startup_timeout_s` / `stack_stop_timeout_s`：定位匹配及导航栈启停等待。
-- `task_lease_timeout_s`：任务监督者续租期限；心跳线程不能自行授权。
-- `browser_heartbeat_required`：是否因浏览器心跳丢失而结束任务（当前值见 `config/default.yaml`）。
-  此项不关闭本机任务监督、导航/SDK/相机看门狗。
-- `map_catalog` / `route_directory`：项目地图目录和路线草稿目录。
-- `handoff_timeout_s`：等待路线暂停、导航与拾取交接底盘的确认期限。
-- `pickup_timeout_s`：准备/拾取阶段的监督超时；不会沿用无限等待来持续续租。
+- 其他独立遥控/导航/SDK 客户端仍必须隔离或由已验证的硬件仲裁处理；软件零速不替代硬件制动、
+  命令超时和急停验收。导航与监督配置见 [config/default.yaml](config/default.yaml) 的 `navigation.ros2`。
 
 ```bash
 # 只读 JSON 诊断：工作区问题、导航进程、地图目录；不发送任何命令。
@@ -692,7 +645,7 @@ run.sh                   启动器
 | 现象 | 处理 |
 |------|------|
 | 连接 TRON2 超时 | 检查 `robot.tron2.robot_ip` / `port`，主机需与机器人在同一网段 |
-| 识别不到网球 / 误识别 | 在本地桌面用 `./run.sh detect` 观察，或运行 `./run.sh dry-run` 后在网页的 `/vision` 调整曝光和白平衡；再调整 `detection.conf_threshold` 或更换 YOLO 模型（`detection.yolo.model`）。`detect` 只有本机 OpenCV 窗口，不提供网页，SSH 无桌面时用不了 |
+| 识别不到网球 / 误识别 | 在本地桌面用 `./run.sh detect` 观察，或运行 `./run.sh vision` 后在网页的 `/vision` 调整曝光和白平衡；再调整 `detection.conf_threshold` 或更换 YOLO 模型（`detection.yolo.model`）。`detect` 只有本机 OpenCV 窗口，不提供网页，SSH 无桌面时用不了；持续调相机用 `vision` |
 | 标定时提示 `Marker not in view` | 把标定板移到相机视野内 |
 | 抓取位置整体偏移 | 重新标定，或调整 `calibration.hand_eye_compensation_m` |
 | 球在边缘时不触发 | 正常行为：贴边的球会被丢弃，靠近后会重新识别 |

@@ -43,15 +43,6 @@ flowchart LR
 
 > **TRON2 开源生态的一部分。** 从这里开始了解 TRON2：[TRON2 快速开始](https://github.com/limxdynamics/limxdynamics/blob/main/doc/quickstart.md#tron2)。
 
-## 相关 LimX Dynamics 项目
-
-| 项目 | 简介 |
-|------|------|
-| [tron2_env](https://github.com/limxdynamics/tron2_env) | Gym 风格 TRON2 运行时：WebSocket 传输、运动控制、多相机观测 |
-| [tron2_openpi](https://github.com/limxdynamics/tron2_openpi) | TRON2 操作任务的 OpenPI（π0.5）策略服务与微调 |
-| [TRON2_YG_LAB](https://github.com/limxdynamics/TRON2_YG_LAB) | TRON2A（6 自由度机械臂与夹爪）的 Isaac Lab 强化学习训练 |
-| [tron2-robot-description](https://github.com/limxdynamics/tron2-robot-description) | TRON2A 的 URDF / MJCF / USD 模型 |
-
 ---
 
 ## 1. 硬件

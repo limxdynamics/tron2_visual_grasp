@@ -1,4 +1,4 @@
-# TRON2 Tennis Ball Pickup
+<h1 align="center">TRON2 Tennis Ball Pickup</h1>
 
 <p align="center">
   <img src="docs/media/banner_yolo.png" alt="TRON2 visual grasping: TRON2 reaches for a tennis ball with a wrist camera" width="100%">

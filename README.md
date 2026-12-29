@@ -422,7 +422,7 @@ the route corridor and nearest-first per-ball pickup described below. It overrid
 `mission.target_priority` and crouched multi-pick in this mode only; the
 `grasp` entry is unchanged. Targets need real aligned depth, intrinsics, hand-eye/TCP and fresh full
 map orientation; they are ranked by horizontal metric distance from the base,
-not image center, confidence or optical-axis depth. Only targets within +/-1 m
+not image center, confidence or optical-axis depth. Only targets within `half_width_m`
 of the **original confirmed polyline** are considered. A world-space target is
 locked during approach and wrist grasp localization; missing/ambiguous targets
 do not trigger blind creep. By default, a successful wrist solve fixes the grasp
@@ -436,7 +436,7 @@ ball remains or an attempt fails/reaches the movement boundary. Existing
 sides enabled by default in all mission modes. Both drop directions must be safe
 and calibrated for the intended receptacle.
 
-The blue route band constrains the base **center**, not its full footprint.
+The blue route band (`half_width_m`) constrains the base **center**, not its full footprint.
 The motion gate checks fresh poses, route identity and predicted center motion
 before every command. Its reference never shifts to the last pickup. The
 soft-stop margin and prediction horizon are set by

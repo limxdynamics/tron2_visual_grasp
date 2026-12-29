@@ -158,9 +158,9 @@ Current parameter values are in [config/default.yaml](config/default.yaml); this
 
 ### Stopping and abnormal exits
 
-`Ctrl+C` raises `KeyboardInterrupt`, and the mission/calibration scripts unwind through their `finally` blocks before exiting. Robot cleanup calls `Tron2Driver.end()` with its default setting, which may try to fold the arm to the configured park joints. **The arm can therefore keep moving during shutdown; stay clear and keep the emergency stop ready.** Exceptions that pass through the same cleanup also try to park the arm; errors during cleanup are printed and may leave devices open.
+`Ctrl+C` raises `KeyboardInterrupt`, and the mission/calibration scripts unwind through their `finally` blocks before exiting. Arm-driving entry points install a SIGTERM handler, so a normal `kill <PID>` triggers the same cleanup path; repeated SIGTERMs are ignored while cleanup is running. Robot cleanup calls `Tron2Driver.end()` with its default setting in grasp and calibration, which may try to fold the arm to the configured park joints. **The arm can therefore keep moving during shutdown; stay clear and keep the emergency stop ready.** Exceptions that pass through the same cleanup also try to park the arm; errors during cleanup are printed and may leave devices open.
 
-A hard kill (`kill -9`), an abrupt SSH disconnect/hangup, or loss of power/network can bypass cleanup entirely. The program then does not send stop or park commands; the remaining safeguards are the controller's command-stream timeout/hold behavior and the hardware emergency stop, and the arm is not guaranteed to be folded. The route launcher catches `SIGINT`/`SIGTERM` to stop the web service and navigation stack gracefully, but hard kills and broken SSH sessions have the same limitation.
+A hard kill (`kill -9`), an abrupt SSH disconnect/hangup, or loss of power/network can bypass cleanup entirely. The program then does not send stop or park commands; the remaining safeguards are the controller's command-stream timeout/hold behavior and the hardware emergency stop, and the arm is not guaranteed to be folded. SIGTERM handling cannot make these ungraceful exits safe. The route launcher catches `SIGINT`/`SIGTERM` to stop the web service and navigation stack gracefully, but hard kills and broken SSH sessions have the same limitation.
 
 ### Web consoles
 

@@ -31,6 +31,7 @@ from calibration.sampling import (
 from drivers.camera import CameraDriver, make_camera
 from drivers.robot import RobotDriver, make_robot
 from utils.camera_utils import load_config
+from utils.termination import install_sigterm_cleanup
 from utils.transforms import rotation_matrix_to_euler_zyx
 from web.bind import LOOPBACK_HOST, WEB_HOSTS
 from web.debug import WebDebug
@@ -183,7 +184,7 @@ def _run(web: WebDebug | None, config_path: Path) -> None:
         try:
             reason = _collect(cam, robot, sampler, web)
         except KeyboardInterrupt:
-            reason = "Ctrl+C interrupt"
+            reason = "interrupt (Ctrl+C or SIGTERM)"
     finally:
         try:
             robot.end()
@@ -223,4 +224,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    install_sigterm_cleanup()
     main()

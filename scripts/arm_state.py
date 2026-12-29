@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from drivers.robot import RobotDriver, make_robot  # noqa: E402
 from utils.camera_utils import load_config  # noqa: E402
+from utils.termination import install_sigterm_cleanup  # noqa: E402
 from utils.transforms import rotation_matrix_to_euler_zyx  # noqa: E402
 
 
@@ -60,6 +61,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    install_sigterm_cleanup()
     try:
         raise SystemExit(main())
     except KeyboardInterrupt:

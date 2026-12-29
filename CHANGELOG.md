@@ -25,6 +25,10 @@ releases yet; the current state is tracked under **Unreleased**.
 
 ### Fixed
 
+- Arm-driving CLI entry points handle a normal `SIGTERM` (`kill <PID>`) by
+  unwinding through the same cleanup path as Ctrl+C. Repeated SIGTERM signals
+  are ignored while cleanup is running; `kill -9` and broken SSH sessions still
+  bypass cleanup.
 - Documented Ultralytics YOLO as AGPL-3.0, corrected stale tuning comments and
   README defaults, and described which shutdown paths do or do not clean up.
 

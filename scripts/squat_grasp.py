@@ -36,6 +36,7 @@ from grasping.preview import preview_pump, stop_requested
 from grasping.servo import ApproachControlConfig
 from utils.camera_utils import load_config
 from utils.targets import ImageTargetLock, normalize_target_classes
+from utils.termination import install_sigterm_cleanup
 from utils.yolo_utils import YoloDetection, detect_objects, load_yolo, release_model
 from web.bind import WEB_HOSTS, validate_web_host
 from web.debug import WebDebug
@@ -310,6 +311,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    install_sigterm_cleanup()
     try:
         raise SystemExit(main())
     except KeyboardInterrupt:

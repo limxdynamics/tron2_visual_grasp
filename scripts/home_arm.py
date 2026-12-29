@@ -22,6 +22,7 @@ if PROJECT_ROOT_STR not in sys.path:
 
 from drivers.robot import make_robot  # noqa: E402
 from utils.camera_utils import load_config  # noqa: E402
+from utils.termination import install_sigterm_cleanup  # noqa: E402
 
 
 def parse_args() -> argparse.Namespace:
@@ -74,4 +75,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    install_sigterm_cleanup()
     raise SystemExit(main())

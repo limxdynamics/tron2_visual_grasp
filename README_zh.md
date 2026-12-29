@@ -1,4 +1,4 @@
-# TRON2 网球拾取
+<h1 align="center">TRON2 视觉抓取</h1>
 
 <p align="center">
   <img src="docs/media/banner_yolo.png" alt="TRON2 视觉抓取：TRON2 通过腕部相机识别并拾取网球" width="100%">

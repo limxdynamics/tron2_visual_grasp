@@ -398,8 +398,9 @@ class RealsenseCamera(CameraDriver):
                         print(f"[RealsenseCamera] Invalid k1={D[0]:.2f}; using zero distortion")
                         return np.zeros((1, 5), dtype=np.float64)
                     return D.reshape(1, -1)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    print(f"[RealsenseCamera] Unable to read lens distortion from "
+                          f"{npz_path}: {exc}; using zero distortion")
         return np.zeros((1, 5), dtype=np.float64)
 
     def _profile_candidates(self) -> list[tuple[int, int, int]]:

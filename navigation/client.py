@@ -227,18 +227,18 @@ class NavRouteClient:
                 return
             if not self._transport_alive():
                 if self._owned is not None:
-                    self._revoke("ROS 2 桥接进程已退出")
-                self._failure = self._failure or "ROS 2 桥接进程已退出"
+                    self._revoke("ROS 2 bridge process exited")
+                self._failure = self._failure or "ROS 2 bridge process exited"
                 return
             # Before NavStack.start() returns there is no process yet; that is not an exit.
             if self._context["state"] != "idle" and self._stack_started and not self._stack.alive():
                 code = self._stack.exit_code
                 if self._owned is not None:
-                    self._revoke(f"导航栈已退出（exit={code}）")
+                    self._revoke(f"Navigation stack exited (exit={code})")
                 self._context = {"state": "idle", "mode": "localization_only", "map": "", "session": "",
                                  "waiting_for": "start_localization"}
                 self._stack_started = False
-                self._failure = f"导航栈已退出（exit={code}），查看 {getattr(self._stack, 'log_path', '')}"
+                self._failure = f"Navigation stack exited (exit={code}); see {getattr(self._stack, 'log_path', '')}"
                 return
             if self._context["state"] == "localizing" and self._context["waiting_for"] == "pose":
                 if self._fresh(self._pose_at, self._pose_timeout):
@@ -252,35 +252,36 @@ class NavRouteClient:
             if self._owned is None:
                 return
             if not self._matches_owned():
-                self._revoke("定位会话或路线身份变化；需要重新确认路线")
+                self._revoke("Localization session or route identity changed; confirm the route again")
                 return
             if self._task_at is not None and not self._fresh(self._task_at, self._lease_timeout):
-                self._revoke("任务监督租约超时；需要重新确认路线")
+                self._revoke("Task supervisor lease expired; confirm the route again")
                 return
             state = self._status["state"]
             if state not in EXECUTING or self._executor is None:
                 return
             if not self._fresh(self._pose_at, self._pose_timeout):
-                self._revoke(f"定位位姿超过 {self._pose_timeout:.2f} s 未更新（路线状态：{state}）")
+                self._revoke(
+                    f"Localization pose not updated for over {self._pose_timeout:.2f} s (route state: {state})")
                 return
             if self._motion_authorized:
                 problem = self._guard_problem()
                 if problem:
-                    self._revoke(f"底盘速度来源不可用：{problem}")
+                    self._revoke(f"Chassis velocity source unavailable: {problem}")
                     return
             action, path = self._executor.update(self._pose)
             if action == "path":
                 self._publish_path(path)
                 if self._motion_authorized:
                     self._send("pause", value=False)
-                self._set_status("tracking", "沿确认的路线执行")
+                self._set_status("tracking", "Executing the confirmed route")
             elif action == "dwell":
                 if state != "dwell":
                     self._send("pause", value=True)
-                    self._set_status("dwell", "端点停留")
+                    self._set_status("dwell", "Endpoint dwell")
             elif action == "done":
                 self._send("pause", value=True)
-                self._set_status("completed", "路线执行完成")
+                self._set_status("completed", "Route completed")
             else:
                 self._set_status(state, self._status["message"])
 
@@ -302,7 +303,7 @@ class NavRouteClient:
         name = self.files.map_name(map_name)
         self.files.nav_entry(name)
         with self._condition:
-            require(self._owned is None, "先停止当前路线再切换地图")
+            require(self._owned is None, "Stop the current route before switching maps")
             self._selected_map = name
 
     def start_localization_only(self, map_name: str, *, timeout_s: float | None = None,
@@ -318,7 +319,7 @@ class NavRouteClient:
         with self._condition:
             require(self._open and not self._read_only, "client is closed or read-only")
             require(self._selected_map == name, "activate the requested map with this client first")
-            require(self._owned is None, "先停止当前路线")
+            require(self._owned is None, "Stop the current route first")
         if self._stack.alive():
             self.stop_localization()
         with self._condition:
@@ -335,7 +336,7 @@ class NavRouteClient:
             with self._condition:
                 self._context = {"state": "idle", "mode": "localization_only", "map": "", "session": "",
                                  "waiting_for": "start_localization"}
-                self._failure = f"导航栈启动失败：{exc}"
+                self._failure = f"Navigation stack failed to start: {exc}"
                 self._condition.notify_all()
             raise
         with self._condition:
@@ -344,9 +345,12 @@ class NavRouteClient:
         deadline = self._clock() + self._startup_timeout
         with self._condition:
             while not self._stack_endpoints_ready():
-                require(self._stack.alive(), f"导航栈启动失败，查看 {getattr(self._stack, 'log_path', '')}")
+                require(self._stack.alive(),
+                        f"Navigation stack failed to start; see {getattr(self._stack, 'log_path', '')}")
                 remaining = deadline - self._clock()
-                require(remaining > 0, "导航栈在超时前未发布定位/控制话题；查看导航日志")
+                require(remaining > 0,
+                        "Navigation stack did not publish localization/control topics before timeout; "
+                        "see the navigation log")
                 self._condition.wait(min(remaining, 0.1))
             self._send("pause", value=True)
             self._context["waiting_for"] = "pose"
@@ -369,16 +373,17 @@ class NavRouteClient:
         deadline = self._clock() + timeout_s
         with self._condition:
             while self._context["state"] != "localized":
-                require(self._context["state"] == "localizing", self._failure or "定位已停止")
+                require(self._context["state"] == "localizing", self._failure or "Localization stopped")
                 remaining = deadline - self._clock()
-                require(remaining > 0, "定位未收敛：请在地图上设置机器人当前的初始位姿（位置和朝向）后重试")
+                require(remaining > 0, "Localization did not converge: set the robot's current initial pose "
+                        "(position and heading) on the map and retry")
                 self._condition.wait(min(remaining, 0.1))
 
     def set_initial_pose(self, initial_pose: Sequence[float]) -> None:
         pose = self._initial_pose_value(initial_pose)
         with self._condition:
-            require(self._owned is None, "路线执行期间不能重设初始位姿；先停止路线")
-            require(self._context["state"] in ("localizing", "localized"), "先启动定位")
+            require(self._owned is None, "Cannot reset the initial pose while a route is executing; stop the route first")
+            require(self._context["state"] in ("localizing", "localized"), "Start localization first")
             self._initial_pose, self._initial_sent_at = pose, None
             if self._context["state"] == "localized":
                 self._context.update(state="localizing", waiting_for="pose", session="")
@@ -388,7 +393,7 @@ class NavRouteClient:
 
     def stop_localization(self) -> None:
         with self._condition:
-            require(self._owned is None, "先停止当前路线")
+            require(self._owned is None, "Stop the current route first")
             self._context = {"state": "idle", "mode": "localization_only", "map": "", "session": "",
                              "waiting_for": "start_localization"}
             self._pose = self._pose_at = None
@@ -408,7 +413,8 @@ class NavRouteClient:
         if not self._obstacle_avoidance:
             limit = min(limit, 0.6)
         require(options["speed"] <= limit + 1e-9,
-                f"{profile['type']} 机型{'无避障模式' if not self._obstacle_avoidance else ''}巡线速度上限 {limit:.2f} m/s")
+                f"{profile['type']} {'without obstacle avoidance: ' if not self._obstacle_avoidance else ''}"
+                f"route speed limit {limit:.2f} m/s")
         with self._condition:
             require(self._open and not self._read_only, "client is closed or read-only")
             require(self._owned is None, "stop existing route/operation first")
@@ -423,7 +429,7 @@ class NavRouteClient:
             self._motion_authorized = False
             self._failure = ""
             self._task_at = None
-            self._status = {**self._empty_status("ready", "路线已载入，未启动"),
+            self._status = {**self._empty_status("ready", "Route loaded; not started"),
                             "map": self._owned[0], "session": self._owned[1], "route_id": self._owned[2]}
             self._log("load")
             return copy.deepcopy(self._status)
@@ -448,13 +454,13 @@ class NavRouteClient:
                     "fresh real pose and healthy route required")
             if execute_motion:
                 problem = self._guard_problem()
-                require(not problem, f"底盘速度来源不可用：{problem}")
+                require(not problem, f"Chassis velocity source unavailable: {problem}")
             self._motion_authorized = execute_motion
             self._publish_path(self._executor.begin(self._pose))
             self._send("pause", value=not execute_motion)
             self._status.update(execute_motion=execute_motion, activation=self._status["activation"] + 1)
             self._started = True
-            self._set_status("tracking", "沿确认的整条路线执行")
+            self._set_status("tracking", "Executing the entire confirmed route")
             self._log("start")
             return copy.deepcopy(self._status)
 
@@ -463,7 +469,7 @@ class NavRouteClient:
             require(self._matches_owned() and self._status["state"] in EXECUTING,
                     "pause requires this client's executing route")
             self._send("pause", value=True)
-            self._set_status("paused", "路线已暂停")
+            self._set_status("paused", "Route paused")
             self._log("pause")
             return copy.deepcopy(self._status)
 
@@ -475,14 +481,14 @@ class NavRouteClient:
                     "fresh pose and healthy route required")
             if self._motion_authorized:
                 problem = self._guard_problem()
-                require(not problem, f"底盘速度来源不可用：{problem}")
+                require(not problem, f"Chassis velocity source unavailable: {problem}")
             executor = self._executor
             if executor.dwelling_until is not None:
                 executor.dwelling_until = self._clock()
             self._publish_path(executor.rejoin(self._pose))
             self._send("pause", value=not self._motion_authorized)
             self._status["activation"] += 1
-            self._set_status("tracking", "继续原路线、原方向和原线段")
+            self._set_status("tracking", "Continuing on the original route, direction and segment")
             self._log("resume")
             return copy.deepcopy(self._status)
 
@@ -497,7 +503,7 @@ class NavRouteClient:
             self._started = False
             self._motion_authorized = False
             self._task_at = None
-            self._status = self._empty_status("empty", "路线已停止")
+            self._status = self._empty_status("empty", "Route stopped")
             self._log("stop")
             return copy.deepcopy(self._status)
 
@@ -505,14 +511,14 @@ class NavRouteClient:
 
     def _guard_problem(self) -> str:
         if not self._transport_alive():
-            return "ROS 2 桥接进程未运行"
+            return "ROS 2 bridge process is not running"
         if self._context["state"] != "localized" or not self._stack.alive():
-            return "导航栈未定位就绪"
+            return "Navigation stack is not ready for localization"
         graph = self._graph if self._fresh(self._graph_at, 2.0) else {}
         if graph.get("cmd_publishers", 0) < 1:
-            return "SCAN 控制器未发布 /sdk_cmd_vel"
+            return "SCAN controller is not publishing /sdk_cmd_vel"
         if graph.get("cmd_subscribers", 1) > 1:
-            return "检测到其他 /sdk_cmd_vel 订阅者（可能是 LimX 底盘桥），拒绝双路驱动"
+            return "Another /sdk_cmd_vel subscriber detected (possibly the LimX chassis bridge); refusing dual-path drive"
         return ""
 
     def _guard(self) -> dict[str, Any]:
@@ -532,7 +538,7 @@ class NavRouteClient:
         return {"bridge_enabled": True, "motion_enabled": self._allow_motion, "owned": owned,
                 "map": status["map"], "session": status["session"], "route_id": status["route_id"],
                 "activation": status["activation"], "linear": linear, "lateral": lateral, "angular": angular,
-                "reason": "" if not owned or fresh else "SCAN 速度输出超时，按零速处理",
+                "reason": "" if not owned or fresh else "SCAN velocity output timed out; treating it as zero",
                 "cmd_age_s": None if self._cmd_at is None else self._clock() - self._cmd_at}
 
     def snapshot(self) -> dict[str, Any]:
@@ -545,7 +551,7 @@ class NavRouteClient:
                 "motion_allowed": self._allow_motion and not problem,
                 "runtime_ok": self._open and transport, "manager_online": self._stack.alive(),
                 "clock_ready": self._open and transport,
-                "clock_error": "" if transport else "ROS 2 桥接进程未运行",
+                "clock_error": "" if transport else "ROS 2 bridge process is not running",
                 "guard": self._guard(), "guard_fresh": transport and self._ready(),
                 "guard_age_s": 0.0, "guard_problem": problem,
                 "context": self._context, "context_ready": self._ready(),

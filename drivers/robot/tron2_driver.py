@@ -407,8 +407,8 @@ class Tron2Driver(RobotDriver):
                 p = self.get_tcp_pose()[:3, 3]
                 print(f"[Tron2Driver] Ready at observe pose, tcp "
                       f"xyz=({p[0]:+.3f},{p[1]:+.3f},{p[2]:+.3f})")
-            except Exception:
-                pass
+            except Exception as exc:
+                print(f"[Tron2Driver] Unable to read TCP pose at observe pose: {exc}")
         return ok
 
     def move_park(self) -> bool:

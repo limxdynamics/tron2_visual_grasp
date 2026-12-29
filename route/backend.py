@@ -313,10 +313,11 @@ class TennisBackend:
                     break
                 selected = None
             if selected is None or should_abort():
-                self._console.add_event("未确认可定位的拾取目标，返回原路线", "info")
+                self._console.add_event("No localizable pickup target confirmed; returning to the original route", "info")
                 break
             self._console.add_event(
-                f"最近网球：距离 {selected.distance_m:.2f} m，距原路线 {selected.offset_m:.2f} m；锁定后逐球拾取，沿用原投放", "info")
+                f"Nearest tennis ball: {selected.distance_m:.2f} m away, {selected.offset_m:.2f} m from the "
+                "original route; locking it and picking balls individually with the existing drop behavior", "info")
             self._robot.gate.select("vision")
             try:
                 count = self.approach_and_collect(should_abort, single_pick=True)
@@ -330,7 +331,9 @@ class TennisBackend:
                 break
             if not count:
                 blocked = self._robot.gate.snapshot()["boundary_blocked"]
-                self._console.add_event(blocked or "锁定球未拾取成功，本轮停止继续追球并回线", "warn")
+                self._console.add_event(
+                    blocked or "Locked-ball pickup failed; stopping the chase for this cycle and returning to the route",
+                    "warn")
                 break
         return collected
 

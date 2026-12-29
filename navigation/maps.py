@@ -153,7 +153,8 @@ class NavMapCatalog:
 
     @staticmethod
     def check_name(name: str) -> str:
-        require(bool(_NAME.match(name)) and len(name) <= 64, "地图名只能包含字母、数字、点、下划线和短横线")
+        require(bool(_NAME.match(name)) and len(name) <= 64,
+                "Map name may contain only letters, digits, dots, underscores and hyphens")
         return name
 
     def _write_entry(self, name: str, localization: Path, tomogram: Path, source: str) -> Path:
@@ -171,10 +172,11 @@ class NavMapCatalog:
         localization = workspace.root / _PCT_RSC / "pcd" / f"{stem}.pcd"
         tomogram = workspace.root / _PCT_RSC / "tomogram" / f"{stem}.pickle"
         for path in (localization, tomogram):
-            require(path.is_file(), f"缺少 {path}；先在导航仓库执行 ./navi.sh map/save/pct")
+            require(path.is_file(), f"Missing {path}; first run ./navi.sh map/save/pct in the navigation repository")
         target_name = stem.removeprefix("fast_lio_")
         target = self.catalog / target_name
-        require(force or not (target / "nav.yaml").exists(), f"目录已有地图 {target_name}；需要覆盖请加 --force")
+        require(force or not (target / "nav.yaml").exists(),
+                f"Directory already contains map {target_name}; use --force to overwrite")
         image, origin = occupancy_preview(read_pcd_xyz(localization), self.preview_resolution)
         write_preview(target, image, self.preview_resolution, origin)
         return self._write_entry(target_name, localization, tomogram, "limx")
@@ -197,13 +199,14 @@ class NavMapCatalog:
 
 def nav_entry(directory: Path) -> dict[str, Path]:
     path = directory / "nav.yaml"
-    require(path.is_file(), f"地图 {directory.name} 还没有导航数据；先运行 ./run.sh nav-map add {directory.name}")
+    require(path.is_file(),
+            f"Map {directory.name} has no navigation data yet; run ./run.sh nav-map add {directory.name} first")
     require(path.stat().st_size <= 65536, "nav.yaml too large")
     data = yaml.safe_load(path.read_text())
     require(isinstance(data, dict), "invalid nav.yaml")
     entry = {}
     for key in ("localization_pcd", "tomogram"):
         value = Path(os.path.expanduser(str(data.get(key, ""))))
-        require(value.is_absolute() and value.is_file(), f"地图 {directory.name} 的 {key} 不存在：{value}")
+        require(value.is_absolute() and value.is_file(), f"Map {directory.name}: {key} does not exist: {value}")
         entry[key] = value
     return entry

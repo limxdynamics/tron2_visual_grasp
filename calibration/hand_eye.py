@@ -112,7 +112,7 @@ class HandEyeCalibrator:
         """
         if self.n_samples < min_samples:
             raise ValueError(
-                f"样本不足：{self.n_samples} < {min_samples}，请继续采集"
+                f"Not enough samples: {self.n_samples} < {min_samples}; keep collecting."
             )
 
         cv_method = _METHOD_MAP.get(self._method, cv2.CALIB_HAND_EYE_TSAI)

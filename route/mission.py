@@ -44,7 +44,7 @@ class NativeRouteMission:
         self._closed = threading.Event()
         self._worker: threading.Thread | None = None
         self._supervisor = threading.Thread(target=self._supervise, name="route-task-supervisor", daemon=True)
-        self._state, self._message, self._fault = "IDLE", "等待选图、确认路线", ""
+        self._state, self._message, self._fault = "IDLE", "Waiting for map selection and route confirmation", ""
         self._owner: str | None = None
         self._browser_at = 0.0
         self._browser_detached = False
@@ -71,7 +71,7 @@ class NativeRouteMission:
             require(self._owner is None or
                     (self._clock() - self._browser_at > 2 and
                      (not self._browser_heartbeat_required or (not self.running and not self._confirmed))),
-                    "另一个页面持有任务控制权；请在原页面释放或停止后等待断开")
+                    "Another page holds task control; release or stop it there and wait for disconnect")
             self._owner = secrets.token_urlsafe(24)
             self._browser_at = self._clock()
             self._browser_detached = False
@@ -79,16 +79,16 @@ class NativeRouteMission:
 
     def heartbeat(self, token: str) -> None:
         with self._lock:
-            require(bool(token) and token == self._owner, "页面没有控制权")
+            require(bool(token) and token == self._owner, "This page does not have control")
             if self._browser_heartbeat_required and self._clock() - self._browser_at > 2:
-                self._fault_stop("页面控制租约已经失效，必须重新确认任务")
-                raise RouteError("页面心跳超时")
+                self._fault_stop("Page control lease expired; the task must be confirmed again")
+                raise RouteError("Page heartbeat timed out")
             self._browser_at = self._clock()
             self._browser_detached = False
 
     def _check_owner(self, token: str) -> None:
         require(bool(token) and token == self._owner and self._clock() - self._browser_at <= 2,
-                "请先取得页面控制权并保持心跳")
+                "Acquire page control and keep the heartbeat active first")
 
     @property
     def running(self) -> bool:
@@ -127,19 +127,20 @@ class NativeRouteMission:
                     continue
                 if expired:
                     if self._browser_heartbeat_required:
-                        self._fault_stop("页面心跳超时；不自动恢复")
+                        self._fault_stop("Page heartbeat timed out; automatic recovery disabled")
                     else:
                         with self._lock:
                             if not self._browser_detached:
                                 self._browser_detached = True
                                 self.console.add_event(
-                                    "页面已断开；本机任务继续执行。重新打开后可取得控制权，设备失联停车保护不变",
+                                    "Page disconnected; the task continues on this host. Reopen to acquire control; "
+                                    "device-loss stop protection remains active",
                                     "warn")
                 if phase_expired:
-                    self._fault_stop("任务阶段超时；不自动恢复")
+                    self._fault_stop("Task phase timed out; automatic recovery disabled")
                 snap = self.client.snapshot()
                 if snap["fault"] or not snap["context_ready"] or not snap["status_fresh"]:
-                    self._fault_stop(snap["fault"] or "定位/巡线状态租约失效")
+                    self._fault_stop(snap["fault"] or "Localization/route status lease expired")
                 if self._gate is not None and self._gate.fault:
                     self._fault_stop(self._gate.fault)
                 if self._stop.is_set():
@@ -154,7 +155,7 @@ class NativeRouteMission:
 
     def _wrapper(self, robot: Any) -> GatedRobot:
         expected = self.client.snapshot()["robot_type"]
-        require(robot.chassis_type == expected, "导航机型与抓取底盘身份不一致，停止任务")
+        require(robot.chassis_type == expected, "Navigation and pickup chassis identities do not match; stopping the task")
         gate = RouteMotionGate(self.client, robot.set_base_twist, lambda: robot.is_running,
                                corridor=self._corridor)
         with self._lock:
@@ -165,10 +166,10 @@ class NativeRouteMission:
     def _wait_guard_released(self, *, paused: bool) -> None:
         deadline = self._clock() + self._handoff_timeout
         while self._clock() < deadline:
-            require(not self._stop.is_set(), self._fault or "任务已停止")
+            require(not self._stop.is_set(), self._fault or "Task stopped")
             snap = self.client.snapshot()
             require(not snap["fault"] and snap["context_ready"] and snap["status_fresh"],
-                    snap["fault"] or "定位/执行状态失效")
+                    snap["fault"] or "Localization/execution status is invalid")
             guard = snap["guard"]
             status = snap["status"]
             released = (snap["guard_fresh"] and guard.get("bridge_enabled") and not guard.get("owned") and
@@ -177,7 +178,7 @@ class NativeRouteMission:
             if (not paused or status["state"] == "paused") and released:
                 return
             time.sleep(0.05)
-        raise RouteError("未确认 guard 释放底盘输出，禁止切换底盘控制权")
+        raise RouteError("Could not confirm the guard released chassis output; refusing to switch chassis control")
 
     def _pause_route(self) -> None:
         if self._gate is not None:
@@ -185,26 +186,26 @@ class NativeRouteMission:
         state = self.client.snapshot()["status"].get("state")
         if state in EXECUTING:
             self.client.pause_route()
-        require(self.client.snapshot()["status"].get("state") == "paused", "路线未进入暂停状态")
+        require(self.client.snapshot()["status"].get("state") == "paused", "Route did not enter the paused state")
         if self._motion:
             self._wait_guard_released(paused=True)
 
     def _resume_route(self) -> None:
-        require(not self._abort(), self._fault or "任务暂停或停止")
+        require(not self._abort(), self._fault or "Task paused or stopped")
         if self._motion:
             self._wait_guard_released(paused=True)
-            require(self._backend is not None, "抓取后端不可用")
+            require(self._backend is not None, "Pickup backend is unavailable")
             self._backend.on_state("PATROL")
-            require(not self._abort(), "恢复被操作者取消")
+            require(not self._abort(), "Resume cancelled by the operator")
         self.client.resume_route()
         if self._gate is not None:
-            require(not self._abort(), "恢复被操作者取消")
+            require(not self._abort(), "Resume cancelled by the operator")
             self._gate.select("route")
-        self._set("PATROL" if self._motion else "DRY_RUN", "继续原路线、原方向和原线段")
+        self._set("PATROL" if self._motion else "DRY_RUN", "Continuing on the original route, direction and segment")
 
     def _manual_pause(self) -> None:
         self._pause_route()
-        self._set("PAUSED", "人工暂停；需要在网页明确继续")
+        self._set("PAUSED", "Manually paused; explicit resume in the web UI is required")
         while self._pause.is_set() and not self._stop.wait(0.05):
             pass
         if not self._stop.is_set():
@@ -213,20 +214,20 @@ class NativeRouteMission:
     def _run(self) -> None:
         try:
             if self._motion:
-                self._set("PREPARING", "操作者已授权，初始化相机及动作接口")
+                self._set("PREPARING", "Operator authorized; initializing camera and motion interfaces")
                 self._backend = self._factory(self._wrapper, self._abort)
                 if self._corridor is not None:
                     self._backend.configure_route_pickup(self.client, self._corridor)
-                require(not self._stop.is_set(), "准备阶段已取消")
-                require(self._gate is not None, "抓取后端没有安装底盘控制门")
+                require(not self._stop.is_set(), "Preparation cancelled")
+                require(self._gate is not None, "Pickup backend did not install the chassis motion gate")
                 self._gate.select("hold")
                 self._wait_guard_released(paused=False)
             self.client.renew_task_lease()
             self.client.start_route(execute_motion=self._motion)
-            require(not self._stop.is_set(), "启动已取消")
+            require(not self._stop.is_set(), "Start cancelled")
             if self._gate is not None and not self._pause.is_set():
                 self._gate.select("route")
-            self._set("PATROL" if self._motion else "DRY_RUN", "沿确认的整条路线执行")
+            self._set("PATROL" if self._motion else "DRY_RUN", "Executing the entire confirmed route")
             frames = 0
             active_s = frame_wait_s = detect_s = 0.0
             court_scan = self._corridor is not None and self._corridor.area is not None
@@ -239,7 +240,7 @@ class NativeRouteMission:
                 require(not snap["fault"], snap["fault"])
                 status = snap["status"]
                 if status.get("state") == "completed":
-                    self._set("COMPLETED", "路线执行完成")
+                    self._set("COMPLETED", "Route completed")
                     break
                 scan_ready = (self._corridor is None or
                               (court_scan and status.get("state") in EXECUTING) or
@@ -262,17 +263,17 @@ class NativeRouteMission:
                 if frame.confirmed:
                     if self._abort() or self.client.snapshot()["status"].get("state") == "completed":
                         continue
-                    self._set("YIELDING", "发现网球，暂停路线并确认停车")
+                    self._set("YIELDING", "Tennis ball found; pausing the route and confirming stop")
                     self._pause_route()
                     if self._abort():
                         continue
                     if self._corridor is not None:
-                        scope = "当前视野" if court_scan else "原路线走廊"
-                        self._set("PICKING", f"{scope}内，从近到远逐球靠近并投放")
+                        scope = "current view" if court_scan else "original route corridor"
+                        self._set("PICKING", f"Approaching and dropping balls nearest-first within the {scope}")
                         count = self._backend.collect_nearest_batch(self._abort, self._record_collection)
                     else:
                         self._gate.select("vision")
-                        self._set("PICKING", "视觉靠近、下蹲抓取投放、收臂并起身")
+                        self._set("PICKING", "Visual approach, squat, grasp and drop, stow arm and stand")
                         count = self._backend.approach_and_collect(should_abort=self._abort, single_pick=False)
                         self._record_collection(count)
                     self._gate.select("hold")
@@ -280,7 +281,7 @@ class NativeRouteMission:
                         break
                     if self._pause.is_set():
                         continue
-                    self._set("RECOVERING", f"本轮完成 {count} 次投放；回到原路线")
+                    self._set("RECOVERING", f"Completed {count} drops this cycle; returning to the original route")
                     self._resume_route()
         except Exception as exc:
             LOG.exception("Native route task failed")
@@ -293,24 +294,24 @@ class NativeRouteMission:
                     self._gate.close()
                 except Exception:
                     LOG.exception("Motion gate cleanup failed")
-                    self._fault_stop("底盘停止确认失败")
+                    self._fault_stop("Failed to confirm chassis stop")
             try:
                 self._release_route()
             except Exception:
                 LOG.exception("Native route stop failed; permission will expire")
-                self._fault_stop("路线停止回执失败")
+                self._fault_stop("Route stop acknowledgment failed")
             if self._backend is not None:
                 try:
                     self._backend.close()
                 except Exception:
                     LOG.exception("Pickup backend cleanup failed")
-                    self._fault_stop("抓取资源清理失败")
+                    self._fault_stop("Pickup resource cleanup failed")
             with self._lock:
                 self._backend, self._gate = None, None
                 self.settings.clear_applied()
                 self._confirmed = False
                 if not self._fault and self._state != "COMPLETED":
-                    self._set("STOPPED", "任务已停止；重新执行需要重新确认路线")
+                    self._set("STOPPED", "Task stopped; running it again requires route re-confirmation")
 
     def _release_route(self) -> None:
         if self.client.snapshot()["owned_route"] is not None:
@@ -320,55 +321,59 @@ class NativeRouteMission:
         with self._lock:
             self._picks += count
         if self._corridor is not None and count:
-            self.console.add_event(f"投放流程完成 {count} 次；继续查找最近可拾取网球", "ok")
+            self.console.add_event(
+                f"Completed {count} drops; continuing to search for the nearest pickable tennis ball", "ok")
 
     def _localize(self, data: dict[str, Any]) -> None:
         snap = self.client.snapshot()
-        require(not snap.get("offline"), "离线预览不能启动定位")
-        require(not self._confirmed, "先停止已确认路线")
+        require(not snap.get("offline"), "Offline preview cannot start localization")
+        require(not self._confirmed, "Stop the confirmed route first")
         name = self.files.map_name(data["map"])
         avoidance = data.get("obstacle_avoidance")
-        require(avoidance is None or type(avoidance) is bool, "obstacle_avoidance 必须为布尔值")
+        require(avoidance is None or type(avoidance) is bool, "obstacle_avoidance must be a boolean")
         if (snap["context_ready"] and snap["context"]["map"] == name and
                 avoidance in (None, snap["obstacle_avoidance"]) and data.get("initial_pose") is None):
-            self._set("IDLE", "使用已有定位会话，不重新启动")
+            self._set("IDLE", "Using the existing localization session; not restarting")
             return
         enabled = snap["obstacle_avoidance"] if avoidance is None else avoidance
-        self._set("LOCALIZING", f"启动地图 {name} 的导航与定位（避障{'开启' if enabled else '关闭'}）")
+        self._set("LOCALIZING", f"Starting navigation and localization for map {name} "
+                                 f"(obstacle avoidance {'ON' if enabled else 'OFF'})")
         try:
             self.client.activate_map(name)
             self.client.start_localization_only(name, initial_pose=data.get("initial_pose"),
                                                 obstacle_avoidance=avoidance)
         except Exception:
-            self._set("IDLE", "定位未就绪；可在地图上设置初始位姿后重试")
+            self._set("IDLE", "Localization not ready; set the robot's initial pose on the map and retry")
             raise
-        self._set("IDLE", "定位已就绪，可以画线")
+        self._set("IDLE", "Localization ready; draw a route")
 
     def _confirm(self, draft: dict[str, Any]) -> None:
-        require(self._detector_ready is None or self._detector_ready(), "YOLO 正在预热，请在预热完成后确认路线")
+        require(self._detector_ready is None or self._detector_ready(),
+                "YOLO is warming up; confirm the route once warm-up completes")
         snap = self.client.snapshot()
-        require(snap["context_ready"] and snap["context"]["map"] == draft["map"], "路线地图与当前纯定位不匹配")
+        require(snap["context_ready"] and snap["context"]["map"] == draft["map"],
+                "Route map does not match the current localization-only map")
         self._stop.clear()
         self._pause.clear()
         self._fault = ""
         self.client.load_route(**{k: v for k, v in draft.items() if k not in ("map", "pick_area")})
         if self._stop.is_set():
             self.client.stop_route()
-            raise RouteError("路线确认已被停止请求取消")
+            raise RouteError("Route confirmation was cancelled by a stop request")
         self._confirmed = True
         self.client.renew_task_lease()
-        self._set("READY", "路线确认完成，尚未启动动作")
+        self._set("READY", "Route confirmed; motion has not started")
 
     def _start_task(self, data: dict[str, Any]) -> None:
         draft = self._draft
         if not self._confirmed or self._fault or draft is None:
-            raise RouteError("先确认路线")
+            raise RouteError("Confirm the route first")
         motion = data.get("execute_motion")
-        require(type(motion) is bool, "execute_motion 必须为布尔值")
+        require(type(motion) is bool, "execute_motion must be a boolean")
         if motion:
-            require(data.get("confirmation") == "CONFIRM", "实车任务需要明确确认")
+            require(data.get("confirmation") == "CONFIRM", "Real-robot tasks require explicit confirmation")
             snap = self.client.snapshot()
-            require(snap["motion_allowed"], "实车启动需要 --allow-motion，且导航速度来源就绪：" +
+            require(snap["motion_allowed"], "Real motion requires --allow-motion and a ready navigation velocity source: " +
                     str(snap.get("guard_problem") or ""))
         corridor = None
         if draft.get("pick_area") is not None or self._manual_half_width is not None:
@@ -392,41 +397,43 @@ class NativeRouteMission:
             if not self.running and action == "stop":
                 self._release_route()
                 self._confirmed = False
-                self._set("STOPPED", "路线已停止")
+                self._set("STOPPED", "Route stopped")
             return self.snapshot()
         if action == "resume":
-            require(self._state == "PAUSED" and self.running, "任务不是人工暂停状态")
-            require(not self._motion or data.get("confirmation") == "CONFIRM", "继续实车需要明确确认")
+            require(self._state == "PAUSED" and self.running, "Task is not manually paused")
+            require(not self._motion or data.get("confirmation") == "CONFIRM",
+                    "Resuming real motion requires explicit confirmation")
             require(not self._fault, self._fault)
             self._pause.clear()
             return self.snapshot()
-        require(self._operations.acquire(blocking=False), "另一项设置操作正在进行")
+        require(self._operations.acquire(blocking=False), "Another settings operation is in progress")
         try:
             if action in ("settings", "settings-save"):
                 result = self.settings.apply(data) if action == "settings" else self.settings.save(data)
                 self.console.add_event(
-                    f"参数 v{result['revision']} " +
-                    ("已提交，按各组生效时机应用" if action == "settings" else "已保存到 config（保留注释）"),
+                    f"Settings v{result['revision']} " +
+                    ("submitted; each group takes effect at its next activation boundary"
+                     if action == "settings" else "saved to config (comments preserved)"),
                     "ok")
                 return result
-            require(not self.running, "任务执行期间不能编辑路线或切换地图")
+            require(not self.running, "Cannot edit the route or switch maps while a task is running")
             if action == "localize":
                 self._localize(data)
             elif action == "initial_pose":
-                require(not self._confirmed, "先停止已确认路线")
-                self._set("LOCALIZING", "已发送初始位姿，等待点云匹配")
+                require(not self._confirmed, "Stop the confirmed route first")
+                self._set("LOCALIZING", "Initial pose sent; waiting for point-cloud matching")
                 try:
                     self.client.set_initial_pose(data.get("pose"))
                 except Exception:
-                    self._set("IDLE", "定位未收敛；请核对初始位姿后重试")
+                    self._set("IDLE", "Localization did not converge; check the initial pose and retry")
                     raise
-                self._set("IDLE", "定位已就绪，可以画线")
+                self._set("IDLE", "Localization ready; draw a route")
             elif action == "stop_localization":
-                require(not self._confirmed, "先停止路线")
+                require(not self._confirmed, "Stop the route first")
                 self.client.stop_localization()
-                self._set("IDLE", "本客户端启动的定位已停止")
+                self._set("IDLE", "Localization started by this client has stopped")
             elif action in ("draft", "confirm", "save"):
-                require(not self._confirmed, "修改前先停止已确认路线")
+                require(not self._confirmed, "Stop the confirmed route before making changes")
                 draft = self.files.validate_draft(data)
                 self._draft = draft
                 if action == "save":
@@ -434,7 +441,7 @@ class NativeRouteMission:
                 elif action == "confirm":
                     self._confirm(draft)
             elif action == "load":
-                require(not self._confirmed, "先停止已确认路线")
+                require(not self._confirmed, "Stop the confirmed route first")
                 self._draft = self.files.load(data["map"])
             elif action == "layout":
                 return {"layout": self.files.load_layout(self.files.map_name(data["map"]))}
@@ -443,10 +450,10 @@ class NativeRouteMission:
             elif action == "start":
                 self._start_task(data)
             elif action == "release":
-                require(not self._confirmed, "释放页面前先停止路线")
+                require(not self._confirmed, "Stop the route before releasing the page")
                 self._owner = None
             else:
-                raise RouteError("未知操作")
+                raise RouteError("Unknown action")
             return self.snapshot()
         except Exception as exc:
             self.console.add_event(str(exc), "err", toast=True)
@@ -455,31 +462,34 @@ class NativeRouteMission:
             self._operations.release()
 
     def _scan_court(self, data: dict[str, Any]) -> None:
-        require(self._scanner is not None, "离线预览不能全场扫描")
-        require(not self._confirmed, "先停止已确认路线")
-        require(data.get("confirmation") == "CONFIRM", "扫描会抬起机械臂，需要明确确认")
-        require(self._detector_ready is None or self._detector_ready(), "YOLO 正在预热，请在预热完成后扫描")
+        require(self._scanner is not None, "Offline preview cannot run a whole-court scan")
+        require(not self._confirmed, "Stop the confirmed route first")
+        require(data.get("confirmation") == "CONFIRM",
+                "Scanning raises the robot arm and requires explicit confirmation")
+        require(self._detector_ready is None or self._detector_ready(),
+                "YOLO is warming up; scan after warm-up completes")
         snap = self.client.snapshot()
-        require(snap["motion_allowed"], "抬臂扫描需要 --allow-motion 且导航定位就绪")
+        require(snap["motion_allowed"],
+                "Raised-arm scanning requires --allow-motion and ready navigation localization")
         layout = validate_layout(data)
         pick_polygon(layout["area"])
         require(snap["context_ready"] and snap["pose_fresh"] and snap["context"]["map"] == layout["map"],
-                "先在当前地图定位成功，再扫描")
+                "Localize successfully on the current map before scanning")
         self.files.save_layout(layout)
         self._stop.clear()
         self._fault = ""
         with self._lock:
             self._scan = None
-        self._set("SCANNING", "抬臂俯视全场，检测并投影网球")
+        self._set("SCANNING", "Raising arm to view the court, detecting and projecting tennis balls")
         try:
             result = self._scanner(layout, self._stop.is_set)
         except Exception:
-            self._set("IDLE", "全场扫描失败")
+            self._set("IDLE", "Whole-court scan failed")
             raise
         with self._lock:
             self._scan = result
-        self._set("IDLE", f"扫描到 {len(result['balls'])} 球，路线经过 {len(result['order'])} 球、"
-                          f"长 {result['length_m']} m；检查后确认路线")
+        self._set("IDLE", f"Detected {len(result['balls'])} balls; route passes {len(result['order'])} balls, "
+                          f"length {result['length_m']} m; review and confirm the route")
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
@@ -510,7 +520,7 @@ class NativeRouteMission:
                 LOG.exception("Unable to send close zero; hardware stop/watchdog is required")
         if self._worker is not None:
             self._worker.join(timeout=60)
-            require(not self._worker.is_alive(), "抓取操作尚未退出，不能宣称清理完成")
+            require(not self._worker.is_alive(), "Pickup operation has not exited; cleanup cannot be considered complete")
         self._release_route()
         self._closed.set()
         self._supervisor.join(timeout=2)

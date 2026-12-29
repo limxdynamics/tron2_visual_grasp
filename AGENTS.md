@@ -62,10 +62,19 @@ YOLO. The optional MuJoCo 3D view is downloaded at a pinned commit, never vendor
 Keep the demo working when changing the `RobotDriver` or `CameraDriver` contract; it
 is not a substitute for a real-robot run.
 
-Run offline checks with `./run.sh shell tests/test_posture.py`,
-`./run.sh shell tests/test_servo_frames.py` and
-`./run.sh shell tests/test_web_bind.py`.
-Do not invent a `pytest`/lint step. Verify perception via `--dry-run` and `./run.sh detect`.
+Run all offline checks with:
+
+```bash
+for test_file in tests/test_*.py; do
+  ./run.sh shell "${test_file}"
+done
+```
+
+The project uses `unittest`; do not add a pytest dependency. New offline checks
+belong in `tests/test_*.py` so this loop and CI pick them up. CI also runs
+`python -m ruff check .` using the narrow correctness rules in `ruff.toml`; do
+not turn lint into a repository-wide reformat. Verify perception via `--dry-run`
+and `./run.sh detect`.
 
 Web consoles (`web/` and the route console) listen on loopback only by default.
 LAN access must remain an explicit `--web-host 0.0.0.0` / `web_host` opt-in with a

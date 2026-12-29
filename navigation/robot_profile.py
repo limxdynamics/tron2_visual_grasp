@@ -13,7 +13,8 @@ from .protocol import RouteError, number, require
 def robot_type_from_accid(accid: str) -> str:
     chassis = chassis_from_accid(accid)
     if chassis is None:
-        raise RouteError(f"无法从底盘身份 {accid!r} 识别机型（需要 WF_/SF_ 前缀）；请在 navigation.ros2.robot_type 显式指定")
+        raise RouteError(f"Cannot determine robot type from chassis identity {accid!r} "
+                         "(expected WF_/SF_ prefix); set navigation.ros2.robot_type explicitly")
     return chassis
 
 
@@ -29,7 +30,7 @@ def detect_accid(cfg: dict[str, Any], timeout: float = 5.0) -> str:
     try:
         connection = websocket.create_connection(url, timeout=timeout)
     except Exception as exc:
-        raise RouteError(f"无法连接 {url} 读取底盘身份：{exc}") from exc
+        raise RouteError(f"Cannot connect to {url} to read chassis identity: {exc}") from exc
     try:
         while time.monotonic() < deadline:
             connection.settimeout(max(0.1, deadline - time.monotonic()))
@@ -43,7 +44,8 @@ def detect_accid(cfg: dict[str, Any], timeout: float = 5.0) -> str:
                 return str(message["accid"])
     finally:
         connection.close()
-    raise RouteError(f"{timeout:.0f} s 内未收到 {url} 推送的底盘身份；请在 navigation.ros2.robot_type 显式指定")
+    raise RouteError(f"No chassis identity received from {url} within {timeout:.0f} s; "
+                     "set navigation.ros2.robot_type explicitly")
 
 
 def resolve_profile(cfg: dict[str, Any], *, accid: str | None = None) -> dict[str, Any]:
@@ -53,10 +55,10 @@ def resolve_profile(cfg: dict[str, Any], *, accid: str | None = None) -> dict[st
         accid = accid or detect_accid(cfg)
         robot_type = robot_type_from_accid(accid)
     else:
-        require(configured in ROBOT_TYPES, "navigation.ros2.robot_type 必须是 auto、WF 或 SF")
+        require(configured in ROBOT_TYPES, "navigation.ros2.robot_type must be auto, WF, or SF")
         robot_type = configured
     profile = dict((ros2.get("profiles") or {}).get(robot_type) or {})
-    require(profile, f"navigation.ros2.profiles 缺少 {robot_type} 配置")
+    require(profile, f"navigation.ros2.profiles is missing the {robot_type} profile")
     profile["type"] = robot_type
     profile["accid"] = accid
     number(profile.get("max_linear_mps"), f"{robot_type}.max_linear_mps", 0.05, 0.8)

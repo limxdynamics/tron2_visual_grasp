@@ -94,7 +94,7 @@ cd tron2_visual_grasp
 conda env create -f environment.yml
 ```
 
-`run.sh` uses and activates the `pickpicktron2` env under the current conda base (`$CONDA_EXE`, else `CONDA_BASE`, default `~/miniconda3`); set `REBOT_PYTHON=/path/to/python` to use another interpreter.
+`run.sh` uses the `tron2_visual_grasp` env defined by `environment.yml` under the current conda base (`$CONDA_EXE`, else `CONDA_BASE`, default `~/miniconda3`); it still recognizes the legacy `pickpicktron2` env as a fallback. Set `TRON2_PYTHON=/path/to/python` (legacy alias `REBOT_PYTHON`) to use another interpreter.
 
 Install a Linux conda distribution first if conda is not already available; on Jetson it must be the aarch64 build (for example Miniforge).
 
@@ -105,12 +105,12 @@ On Jetson, the generic PyPI `torch` dependency pulled in by `ultralytics` is not
 After creating the environment, run the hardware-free checks:
 
 ```bash
-./run.sh shell tests/test_posture.py
-./run.sh shell tests/test_servo_frames.py
-./run.sh shell tests/test_web_bind.py
+for test_file in tests/test_*.py; do
+  ./run.sh shell "${test_file}"
+done
 ```
 
-GitHub Actions runs the same checks on every push and pull request.
+GitHub Actions runs the complete suite and a narrow Ruff correctness check on every push and pull request. To run lint locally: `conda activate tron2_visual_grasp && python -m ruff check .`. See [CONTRIBUTING.md](CONTRIBUTING.md) for development and pull-request guidance.
 
 ---
 
@@ -231,8 +231,9 @@ interpolation and tracking targets. Arrival still requires feedback.
 and this project's conda environment installed there; they start the stack locally.
 The console is loopback-only by default; see [Web consoles](#web-consoles).
 
-**Language note:** The route console and most route diagnostics are currently
-Chinese-only; the UI labels quoted below are the Chinese text.
+**Language note:** Runtime diagnostics are in English. The route web console and
+its parameter labels are still Chinese-only; the UI labels quoted below are the
+Chinese text.
 
 Route pickup uses the LimX open-source
 [tron2-navigation-ros2](https://github.com/limxdynamics/tron2-navigation-ros2) stack
@@ -735,7 +736,7 @@ run.sh                   launcher
 | `Marker not in view` during calibration | Move the marker into the camera view |
 | Grasps consistently offset | Recalibrate, or adjust `calibration.hand_eye_compensation_m` |
 | Ball near the image edge is ignored | Expected: border-touching balls are dropped and picked up again once closer |
-| Conda env not found | Set `REBOT_PYTHON=/path/to/python` |
+| Conda env not found | Create it with `conda env create -f environment.yml`, or set `TRON2_PYTHON=/path/to/python` (legacy alias `REBOT_PYTHON`) |
 | Route motion blocked by a second `/sdk_cmd_vel` subscriber | Stop other LimX `navi.sh nav` sessions/bridges; only the web app may consume SCAN output |
 | `route-start` reports LiDAR/navigation processes already running | Stop the other navigation stack or LiDAR driver service, then retry |
 
@@ -765,6 +766,6 @@ https://www.ultralytics.com/license.
 - **Status**: maintained by LimX Dynamics as an open-source demo, with community support on a best-effort basis (no guaranteed response time).
 - **Bugs, feature requests and questions**: [open an issue](https://github.com/limxdynamics/tron2_visual_grasp/issues); please include the commit you are on, your robot model and firmware, and the relevant log output.
 - **Security issues**: do not open a public issue; follow the [LimX Dynamics security policy](https://github.com/limxdynamics/.github/blob/main/SECURITY.md).
-- **Contributions**: see the [contributing guide](https://github.com/limxdynamics/.github/blob/main/CONTRIBUTING.md); for anything beyond a small fix, please open an issue first.
-- **Tests and CI**: the hardware-free checks listed under Installation run in GitHub Actions on every push and pull request. For motion changes, also check `./run.sh dry-run` and `./run.sh detect` on the robot.
+- **Contributions**: start with the [local contributing guide](CONTRIBUTING.md) for this repository's setup, tests and pull-request workflow, and see the [organization-wide guide](https://github.com/limxdynamics/.github/blob/main/CONTRIBUTING.md) as well; for anything beyond a small fix, please open an issue first.
+- **Tests and CI**: the hardware-free checks listed under Installation and the Ruff correctness check run in GitHub Actions on every push and pull request. For motion changes, also check `./run.sh dry-run` and `./run.sh detect` on the robot.
 - **Community and partnership**: join the [WeChat developer community](https://github.com/limxdynamics/limxdynamics/blob/main/doc/wechat_qr.png) or contact [opensource@limxdynamics.com](mailto:opensource@limxdynamics.com).

@@ -91,7 +91,7 @@ cd tron2_visual_grasp
 conda env create -f environment.yml
 ```
 
-`run.sh` 默认使用当前 conda 安装目录（取自 `$CONDA_EXE`，否则 `CONDA_BASE`，默认 `~/miniconda3`）下 `envs/pickpicktron2` 的解释器并激活同一环境，也可以用 `REBOT_PYTHON=/path/to/python` 指定其他解释器。
+`run.sh` 默认使用当前 conda 安装目录（取自 `$CONDA_EXE`，否则 `CONDA_BASE`，默认 `~/miniconda3`）下 `environment.yml` 定义的 `tron2_visual_grasp` 环境；旧环境 `pickpicktron2` 仍可作为兼容回退。也可以用 `TRON2_PYTHON=/path/to/python`（兼容旧变量 `REBOT_PYTHON`）指定其他解释器。
 
 若尚未安装 conda，请先安装 Linux 版 conda 发行版；Jetson 上必须使用 aarch64 版本（例如 Miniforge）。
 
@@ -102,12 +102,12 @@ Jetson 上，`ultralytics` 从 PyPI 拉取的通用 `torch` 不是 JetPack CUDA 
 创建环境后，可运行不依赖硬件的检查：
 
 ```bash
-./run.sh shell tests/test_posture.py
-./run.sh shell tests/test_servo_frames.py
-./run.sh shell tests/test_web_bind.py
+for test_file in tests/test_*.py; do
+  ./run.sh shell "${test_file}"
+done
 ```
 
-GitHub Actions 会在每次 push 和 pull request 时运行同样的检查。
+GitHub Actions 会在每次 push 和 pull request 时运行完整测试和一组窄范围 Ruff 正确性检查。本地运行 lint：`conda activate tron2_visual_grasp && python -m ruff check .`。开发与拉取请求流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ---
 
@@ -670,7 +670,7 @@ run.sh                   启动器
 | 标定时提示 `Marker not in view` | 把标定板移到相机视野内 |
 | 抓取位置整体偏移 | 重新标定，或调整 `calibration.hand_eye_compensation_m` |
 | 球在边缘时不触发 | 正常行为：贴边的球会被丢弃，靠近后会重新识别 |
-| 找不到 conda 环境 | 设置 `REBOT_PYTHON=/path/to/python` |
+| 找不到 conda 环境 | 用 `conda env create -f environment.yml` 创建，或设置 `TRON2_PYTHON=/path/to/python`（兼容旧变量 `REBOT_PYTHON`） |
 | 存在第二个 `/sdk_cmd_vel` 订阅者导致巡线运动被拒 | 停掉其他 LimX `navi.sh nav` 会话/底盘桥；只有网页可消费 SCAN 输出 |
 | `route-start` 提示已有雷达/导航进程在运行 | 停掉其他导航栈或雷达驱动服务后重试 |
 
@@ -697,6 +697,6 @@ https://www.ultralytics.com/license。
 - **状态**：由 LimX Dynamics 作为开源示例维护，社区支持按尽力而为原则提供，不保证响应时间。
 - **问题、需求与咨询**：请在[本仓库提交 issue](https://github.com/limxdynamics/tron2_visual_grasp/issues)，并附上当前 commit、机器人型号和固件以及相关日志。
 - **安全问题**：请勿公开提交 issue，按 [LimX Dynamics 安全政策](https://github.com/limxdynamics/.github/blob/main/SECURITY.md) 报告。
-- **贡献**：见[贡献指南](https://github.com/limxdynamics/.github/blob/main/CONTRIBUTING.md)；超出小修复的改动请先创建 issue 讨论。
-- **测试与 CI**：安装章节中的离线测试会在每次 push 和 pull request 时由 GitHub Actions 运行；涉及运动的修改还应在真机上检查 `./run.sh dry-run` 与 `./run.sh detect`。
+- **贡献**：请先阅读本仓库的[本地贡献指南](CONTRIBUTING.md)，其中说明环境、测试和拉取请求流程；也请参阅[组织级贡献指南](https://github.com/limxdynamics/.github/blob/main/CONTRIBUTING.md)。超出小修复的改动请先创建 issue 讨论。
+- **测试与 CI**：安装章节中的离线测试和 Ruff 正确性检查会在每次 push 和 pull request 时由 GitHub Actions 运行；涉及运动的修改还应在真机上检查 `./run.sh dry-run` 与 `./run.sh detect`。
 - **社区与商务合作**：加入[微信开发者社区](https://github.com/limxdynamics/limxdynamics/blob/main/doc/wechat_qr.png) 或联系 [opensource@limxdynamics.com](mailto:opensource@limxdynamics.com)。

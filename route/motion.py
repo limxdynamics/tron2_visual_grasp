@@ -131,7 +131,8 @@ class RouteMotionGate:
         if not self.corridor.permits(pose, command):
             if self._owner == "route":
                 raise RouteError("predicted route motion exceeds original route corridor")
-            self._boundary_blocked = "预测靠近会越出原路线边界，已零速停止本次靠近，准备回线"
+            self._boundary_blocked = ("Predicted approach would cross the original route boundary; "
+                                      "stopping this approach at zero speed and preparing to rejoin")
             LOG.warning(self._boundary_blocked)
             return (0.0, 0.0, 0.0)
         return command

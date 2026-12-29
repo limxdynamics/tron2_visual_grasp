@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   test:
-    name: Offline posture, servo and web bind tests (no hardware)
+    name: Offline test suite and lint (no hardware)
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     defaults:
@@ -29,19 +29,24 @@ jobs:
         with:
           miniforge-version: latest
           use-mamba: true
-          activate-environment: pickpicktron2
+          activate-environment: tron2_visual_grasp
           environment-file: environment.yml
 
       - name: Check the environment and launcher syntax
         run: |
-          test "${CONDA_DEFAULT_ENV}" = "pickpicktron2"
+          test "${CONDA_DEFAULT_ENV}" = "tron2_visual_grasp"
           python --version
           python -c "import numpy, websocket, yaml; assert int(numpy.__version__.split('.')[0]) < 2"
           bash -n run.sh
 
+      - name: Check static correctness with Ruff
+        run: python -m ruff check .
+
       - name: Run offline checks
         run: |
-          export REBOT_PYTHON="$(command -v python)"
-          ./run.sh shell tests/test_posture.py
-          ./run.sh shell tests/test_servo_frames.py
-          ./run.sh shell tests/test_web_bind.py
+          export TRON2_PYTHON="$(command -v python)"
+          for test_file in tests/test_*.py; do
+            echo "::group::${test_file}"
+            ./run.sh shell "${test_file}"
+            echo "::endgroup::"
+          done

@@ -10,6 +10,7 @@ import json
 import math
 import sys
 import threading
+import traceback
 
 
 def main() -> int:
@@ -144,7 +145,7 @@ def main() -> int:
     try:
         rclpy.spin(node)
     except Exception:
-        pass
+        traceback.print_exc()
     finally:
         if publishers and state["pause"] is not None:
             try:

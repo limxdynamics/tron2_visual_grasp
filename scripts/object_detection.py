@@ -48,7 +48,7 @@ def main():
 
     cam_type = cfg.get("camera", {}).get("type", "").lower()
 
-    print(f"=== Init detector ===")
+    print("=== Init detector ===")
     model, detector_opts = load_yolo(cfg)
     device = str(detector_opts.get("device", "cpu"))
     model_name = str(detector_opts.get("model_name", "detector"))

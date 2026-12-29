@@ -50,10 +50,11 @@ def scan_settings(cfg: dict[str, Any]) -> dict[str, Any]:
     s = dict((cfg.get("navigation") or {}).get("court_scan") or {})
     joints = s.get("scan_joints")
     require(isinstance(joints, list) and len(joints) == 6,
-            "先在 navigation.court_scan.scan_joints 配置抬臂扫描的 6 个关节角")
+            "Configure all 6 raised-arm scan joints in navigation.court_scan.scan_joints first")
     planner = s.get("planner") or {}
     require(s.get("ground_z_in_body_m") is not None,
-            "先实测并配置 navigation.court_scan.ground_z_in_body_m（地面相对定位本体的高度）")
+            "First measure and configure navigation.court_scan.ground_z_in_body_m "
+            "(ground height relative to the localized body)")
     return {
         "scan_joints": [number(v, "scan joint", -2 * math.pi, 2 * math.pi) for v in joints],
         "settle_s": number(s.get("settle_s", 1.0), "settle_s", 0, 10),
@@ -144,13 +145,13 @@ def plan_court_route(pose: dict[str, Any], balls: Sequence[CourtBall], layout: d
     plan = plan_route(start, [(b.x, b.y) for b in balls],
                       end=start[:2] if settings["end_at_start"] else None,
                       obstacles=obstacles, pick_area=layout["area"], cfg=settings["planner"])
-    require(bool(plan.order), f"没有可拾取的网球（检测 {len(balls)} 个，均被跳过）")
+    require(bool(plan.order), f"No pickable tennis balls found ({len(balls)} detected, all skipped)")
     points: list[list[float]] = []
     for x, y in plan.path:
         # Do not round or shortcut fence/obstacle vertices.
         if not points or points[-1] != [x, y]:
             points.append([x, y])
-    require(len(points) >= 2, "球都在机器人脚下，无需生成路线")
+    require(len(points) >= 2, "All balls are under the robot; no route needed")
     route_options(points, 0.1, False, 1, 0)
     return {"map": layout["map"], "created": time.strftime("%H:%M:%S"),
             "balls": [[round(b.x, 3), round(b.y, 3), b.hits] for b in balls],
@@ -186,7 +187,7 @@ def capture_balls(cfg: dict[str, Any], client: Any, detector: Any, console: Any,
     require(bool(wanted), "Set mission.target_class")
     cam_type = str((cfg.get("camera") or {}).get("type", "")).lower()
     hand_eye, mode = load_hand_eye(PROJECT_ROOT, cam_type, cfg)
-    require(hand_eye is not None and mode == "eye_in_hand", f"{cam_type} 缺少眼在手上标定")
+    require(hand_eye is not None and mode == "eye_in_hand", f"{cam_type} is missing eye-in-hand calibration")
     model, options = detector if detector is not None else load_yolo(cfg)
     model = _wide_view(model, settings)
     options = {**options, "conf": settings["conf"]}
@@ -200,18 +201,19 @@ def capture_balls(cfg: dict[str, Any], client: Any, detector: Any, console: Any,
         camera.warm_up(10)
         robot = make_robot(cfg)
         robot.start()
-        require(robot.tcp_pose_api_available, "TCP 位姿不可用，无法投影扫描结果")
-        require(not should_abort(), "扫描已取消")
-        require(robot.move_joints(np.asarray(settings["scan_joints"], float)), "机械臂未到达扫描姿态")
+        require(robot.tcp_pose_api_available, "TCP pose is unavailable; cannot project scan results")
+        require(not should_abort(), "Scan cancelled")
+        require(robot.move_joints(np.asarray(settings["scan_joints"], float)), "Robot arm did not reach the scan pose")
         time.sleep(settings["settle_s"])
         camera.get_frame()  # drop a frame exposed while the arm was moving
         while len(frames) < settings["frames"]:
-            require(not should_abort(), "扫描已取消")
+            require(not should_abort(), "Scan cancelled")
             color, _ = camera.get_frame()
             if color is None:
                 continue
             snap = client.snapshot()
-            require(snap["pose_fresh"] and snap["context_ready"] and not snap["fault"], "扫描期间定位失效")
+            require(snap["pose_fresh"] and snap["context_ready"] and not snap["fault"],
+                    "Localization was lost during the scan")
             pose = snap["pose"]
             cam_to_arm = compose_cam_to_base_transform(robot.get_tcp_pose(), hand_eye, cfg)
             transform = camera_to_map(pose, cam_to_arm, arm_base)
@@ -240,5 +242,5 @@ def scan_court(cfg: dict[str, Any], client: Any, detector: Any, console: Any,
                layout: dict[str, Any], should_abort: Callable[[], bool]) -> dict[str, Any]:
     settings = scan_settings(cfg)
     balls, pose = capture_balls(cfg, client, detector, console, should_abort)
-    require(bool(balls), "扫描未发现网球")
+    require(bool(balls), "No tennis balls found in the scan")
     return plan_court_route(pose, balls, layout, settings)

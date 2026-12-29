@@ -76,7 +76,7 @@ class RouteSettings:
         self.path = path.resolve() if path is not None else None
         self._file_bytes = self.path.read_bytes() if self.path else None
         if self._file_bytes is not None:
-            require(yaml.safe_load(self._file_bytes) == cfg, "配置在启动期间发生变化，请重启")
+            require(yaml.safe_load(self._file_bytes) == cfg, "Configuration changed during startup; restart required")
         self._fields = {}
         self._values = {}
         for path_key, label, group, unit, low, high, step in FIELDS:
@@ -108,10 +108,10 @@ class RouteSettings:
     def apply(self, payload: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
             require(type(payload.get("revision")) is int and payload["revision"] == self._revision,
-                    "参数版本已变化，请刷新参数后重试")
+                    "Parameter version changed; refresh parameters and try again")
             changes = payload.get("values")
-            require(isinstance(changes, dict) and bool(changes), "需要非空参数对象")
-            require(changes.keys() <= self._fields.keys(), "包含未开放的参数")
+            require(isinstance(changes, dict) and bool(changes), "A non-empty parameter object is required")
+            require(changes.keys() <= self._fields.keys(), "One or more parameters are not editable")
             values = dict(self._values)
             for path, value in changes.items():
                 field = self._fields[path]
@@ -127,7 +127,7 @@ class RouteSettings:
             mission = candidate.get("mission") or {}
             hits = mission.get("detect_on_frames", 3)
             window = mission.get("detect_window_frames", 0)
-            require(window == 0 or window >= hits, "检测窗口必须为 0 或不小于触发帧数")
+            require(window == 0 or window >= hits, "Detection window must be 0 or at least the trigger frame count")
             ApproachControlConfig.from_dict((mission.get("approach") or {}).get("control") or {})
             if values != self._values:
                 self._values = values
@@ -147,10 +147,10 @@ class RouteSettings:
 
     def save(self, payload: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
-            require(payload.get("confirmation") == "SAVE", "保存到 config 需要明确确认")
+            require(payload.get("confirmation") == "SAVE", "Saving to config requires explicit confirmation")
             require(type(payload.get("revision")) is int and payload["revision"] == self._revision,
-                    "参数版本已变化，请刷新参数后重试")
-            require(self.path is not None, "当前启动未提供可保存的配置路径")
+                    "Parameter version changed; refresh parameters and try again")
+            require(self.path is not None, "No config file path was provided to this launch")
             changes = {path: value for path, value in self._values.items()
                        if value != self._saved[path]}
             backup = save_config_values(self.path, self._file_bytes, changes, tag="route")

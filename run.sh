@@ -4,20 +4,30 @@
 set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-# The mission runs in the conda 'pickpicktron2' environment (deps in environment.yml),
-# never the conda base env. Override with REBOT_PYTHON to use another interpreter, or
-# CONDA_BASE when conda is not initialized in this shell (default ~/miniconda3).
+# The mission runs in the conda 'tron2_visual_grasp' environment (deps in environment.yml),
+# never the conda base env. Override with TRON2_PYTHON (legacy alias REBOT_PYTHON) to use
+# another interpreter, or CONDA_BASE when conda is not initialized in this shell
+# (default ~/miniconda3). Existing 'pickpicktron2' envs are still recognized as a legacy fallback.
 CONDA_BASE="${CONDA_BASE:-${CONDA_EXE:+${CONDA_EXE%/bin/conda}}}"
-REBOTARM_PYTHON="${CONDA_BASE:-${HOME}/miniconda3}/envs/pickpicktron2/bin/python"
-REBOTARM_ACTIVATE=0
-if [[ -n "${REBOT_PYTHON:-}" ]]; then
-    PYTHON="${REBOT_PYTHON}"
-elif [[ -x "${REBOTARM_PYTHON}" ]]; then
-    PYTHON="${REBOTARM_PYTHON}"
-    REBOTARM_ACTIVATE=1
+ENV_NAME="tron2_visual_grasp"
+LEGACY_ENV_NAME="pickpicktron2"
+ENV_ROOT="${CONDA_BASE:-${HOME}/miniconda3}/envs"
+TRON2_ENV_PYTHON="${ENV_ROOT}/${ENV_NAME}/bin/python"
+LEGACY_ENV_PYTHON="${ENV_ROOT}/${LEGACY_ENV_NAME}/bin/python"
+TRON2_ENV_ACTIVATE=0
+PYTHON_OVERRIDE="${TRON2_PYTHON:-${REBOT_PYTHON:-}}"
+if [[ -n "${PYTHON_OVERRIDE}" ]]; then
+    PYTHON="${PYTHON_OVERRIDE}"
+elif [[ -x "${TRON2_ENV_PYTHON}" ]]; then
+    PYTHON="${TRON2_ENV_PYTHON}"
+    TRON2_ENV_ACTIVATE=1
+elif [[ -x "${LEGACY_ENV_PYTHON}" ]]; then
+    PYTHON="${LEGACY_ENV_PYTHON}"
+    TRON2_ENV_ACTIVATE=1
+    echo "[run.sh] NOTE: using legacy conda env '${LEGACY_ENV_NAME}'; recreate it as '${ENV_NAME}' when convenient." >&2
 else
     PYTHON="/usr/bin/python3"
-    echo "[run.sh] WARNING: conda env 'pickpicktron2' not found at ${REBOTARM_PYTHON}." >&2
+    echo "[run.sh] WARNING: conda env '${ENV_NAME}' not found at ${TRON2_ENV_PYTHON}." >&2
     echo "[run.sh]          Falling back to /usr/bin/python3, which is unlikely to" >&2
     echo "[run.sh]          carry the project dependencies. Build it first:" >&2
     echo "[run.sh]            conda env create -f environment.yml" >&2
@@ -91,7 +101,7 @@ case "${command}" in
 esac
 
 if [[ ! -x "${PYTHON}" ]]; then
-    echo "run.sh: interpreter ${PYTHON} not found; set REBOT_PYTHON" >&2
+    echo "run.sh: interpreter ${PYTHON} not found; set TRON2_PYTHON (legacy alias REBOT_PYTHON)" >&2
     exit 1
 fi
 if [[ ! -f "${PROJECT_ROOT}/${script}" ]]; then
@@ -100,12 +110,12 @@ if [[ ! -f "${PROJECT_ROOT}/${script}" ]]; then
 fi
 
 # Running the env's interpreter directly skips conda's activate.d hooks; activate properly.
-CONDA_SH="${CONDA_SH:-${REBOTARM_PYTHON%/envs/*}/etc/profile.d/conda.sh}"
-if (( REBOTARM_ACTIVATE )) && [[ -f "${CONDA_SH}" ]]; then
+CONDA_SH="${CONDA_SH:-${TRON2_ENV_PYTHON%/envs/*}/etc/profile.d/conda.sh}"
+if (( TRON2_ENV_ACTIVATE )) && [[ -f "${CONDA_SH}" ]]; then
     set +eu
     # shellcheck source=/dev/null
     source "${CONDA_SH}"
-    conda activate "${REBOTARM_PYTHON%/bin/python}"
+    conda activate "${PYTHON%/bin/python}"
     set -eu
 fi
 

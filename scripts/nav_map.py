@@ -32,14 +32,14 @@ def main() -> int:
         if args.command == "list":
             print(json.dumps(catalog.entries(), ensure_ascii=False, indent=2))
         elif args.command == "add":
-            print(f"[nav-map] 已登记 {catalog.add_limx(args.name, force=args.force)}")
+            print(f"[nav-map] Registered {catalog.add_limx(args.name, force=args.force)}")
         else:
             directory = catalog.catalog / catalog.check_name(args.name)
             entry = next(e for e in catalog.entries() if e["name"] == args.name)
             print(f"{args.name}: {alignment_score(read_pcd_xyz(Path(entry['localization_pcd'])), directory):.0%}")
         return 0
     except (RouteError, StopIteration, KeyError, OSError) as exc:
-        print(f"[nav-map] 失败：{exc}", file=sys.stderr)
+        print(f"[nav-map] Failed: {exc}", file=sys.stderr)
         return 2
 
 

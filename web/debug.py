@@ -225,7 +225,7 @@ class _StreamRecorder:
 class WebDebug(Console):
     """Serve the annotated frame, a status table and command buttons."""
 
-    def __init__(self, port: int = 8888, title: str = "pickpicktron2",
+    def __init__(self, port: int = 8888, title: str = "TRON2 Visual Grasping",
                  buttons: Optional[list[tuple[str, str]]] = None,
                  views: Optional[list[tuple[str, str]]] = None,
                  toggles: Optional[list[tuple[str, str, bool]]] = None,
@@ -237,7 +237,7 @@ class WebDebug(Console):
                  record_fps: float = 15.0,
                  record_queue: int = 32,
                  host: str = LOOPBACK_HOST) -> None:
-        self.views = [(str(n), str(l)) for n, l in (views or [("main", "Camera")])]
+        self.views = [(str(name), str(label)) for name, label in (views or [("main", "Camera")])]
         super().__init__(port, title, max_width, quality, host=host,
                          default_view=self.views[0][0], event_limit=300)
         # Encoding a frame per loop costs real milliseconds; the status rows are

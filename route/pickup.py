@@ -38,7 +38,8 @@ class RouteCorridor:
         self.area = pick_polygon(pick_area) if pick_area is not None else None
         if self.area is not None:
             region = center_region(self.area, robot_radius_m)
-            require(region.covers(LineString(self.points)), "路线超出拾取区底盘安全边界，请重新规划")
+            require(region.covers(LineString(self.points)),
+                    "Route extends outside the pick area's chassis safety boundary; replan the route")
         width = number(half_width, "pickup corridor half width", 0.1, 1.0)
         self.half_width = width if self.area is None else None
         self.margin = number(margin, "pickup corridor margin", 0.01, width / 2)
@@ -49,10 +50,11 @@ class RouteCorridor:
 
     def check_start(self, navigation: dict[str, Any]) -> None:
         pose = navigation["pose"]
-        require(navigation["pose_fresh"] and pose is not None, "启动拾取路线需要新鲜定位")
+        require(navigation["pose_fresh"] and pose is not None, "Starting a pickup route requires fresh localization")
         if self.half_width is not None:
             require(self.distance(pose["x"], pose["y"]) <= self.half_width - self.margin,
-                    "底盘中心必须在已画原路线走廊内再启动；请把 A 放在机器人附近")
+                    "Chassis center must be inside the drawn original route corridor before starting; "
+                    "place point A near the robot")
 
     def distance(self, x: float, y: float) -> float:
         point = np.asarray([number(float(x), "map x", -100000, 100000),

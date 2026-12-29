@@ -254,7 +254,8 @@ def plan_route(start: Sequence[float], balls: Sequence[Point], *,
     region = center_region(area, r) if area is not None else None
     if region is not None:
         if not region.covers(MapPoint(start_xy)):
-            raise ValueError("请将机器人放在拾取区域内，并与边界留足一个底盘半径")
+            raise ValueError(
+                "Place the robot inside the pick area with at least one chassis radius of clearance from the boundary")
         # Only the connected component containing the robot is reachable.
         if region.geom_type == "MultiPolygon":
             region = next(p for p in region.geoms if p.covers(MapPoint(start_xy)))
@@ -275,7 +276,7 @@ def plan_route(start: Sequence[float], balls: Sequence[Point], *,
                 # Too close to an obstacle for the base: stop on its clearance boundary.
                 target = _nearest_on_boundary(target, graph_poly)
         if region is not None and not region.covers(MapPoint(target)):
-            skipped.append((idx, "拾取点超出底盘可行区域"))
+            skipped.append((idx, "pick point is outside the chassis-feasible area"))
             continue
         if not segment_free(target, target, blocked):
             skipped.append((idx, "inside obstacle clearance"))

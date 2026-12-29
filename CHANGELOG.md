@@ -1,0 +1,36 @@
+# Changelog
+
+Notable changes to `tron2_visual_grasp`, newest first. There are no tagged
+releases yet; the current state is tracked under **Unreleased**.
+
+## Unreleased
+
+### Added
+
+- Hardware-free `unittest` coverage for visual approach, wrist clearance and
+  dry-run behavior, grasp execution, hand-eye calibration, navigation client
+  rejection rules, and route mission cleanup. CI and the README now run the
+  complete `tests/test_*.py` suite.
+- A narrow Ruff correctness check (`ruff.toml`), a local
+  [contributing guide](CONTRIBUTING.md), and this changelog.
+
+### Changed
+
+- Runtime diagnostics in `route/`, `navigation/`, `scripts/`, `utils/`, and
+  calibration are now English. Comments and docstrings are unchanged, and the
+  route web console and its parameter labels remain Chinese-only.
+- The conda environment is named `tron2_visual_grasp`. `run.sh` still accepts
+  the legacy `pickpicktron2` environment as a fallback. Use `TRON2_PYTHON` to
+  select another interpreter; `REBOT_PYTHON` remains a compatibility alias.
+
+### Fixed
+
+- Documented Ultralytics YOLO as AGPL-3.0, corrected stale tuning comments and
+  README defaults, and described which shutdown paths do or do not clean up.
+
+### Pending
+
+- Confirm whether the non-tracking `grasp_pipeline.grasp.move_duration_s` value
+  of 0.3 s is intentional; the historical 0.5 → 0.3 change recorded no reason.
+- Add real-robot validation details (chassis model, controller firmware/protocol,
+  and commit) once the maintainers supply them.

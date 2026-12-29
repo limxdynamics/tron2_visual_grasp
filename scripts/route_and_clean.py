@@ -87,12 +87,13 @@ def main() -> int:
         console.native_route = mission
         console.start()
         if warm_yolo:
-            console.add_event("YOLO 正在预热，完成后可确认路线", "info")
+            console.add_event("YOLO is warming up; confirm the route when ready", "info")
             from utils.yolo_utils import load_yolo
             started = time.monotonic()
             detector = load_yolo(cfg)
             detector_ready.set()
-            console.add_event(f"YOLO 预热完成（{time.monotonic() - started:.1f} 秒），可确认路线", "ok")
+            console.add_event(
+                f"YOLO warm-up complete ({time.monotonic() - started:.1f} s); ready to confirm the route", "ok")
         print("No task started. Open the console, acquire control, localize, draw and confirm.")
         if not mission.snapshot()["browser_heartbeat_required"]:
             print("Browser disconnect does not end a healthy task. Reopen and claim control; "

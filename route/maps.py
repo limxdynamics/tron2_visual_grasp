@@ -167,7 +167,8 @@ class RouteFiles:
         if "pick_area" in data:
             from .pick_region import pick_polygon
             from shapely.geometry import LineString
-            require(pick_polygon(data["pick_area"]).covers(LineString(draft["points"])), "路线超出拾取区域")
+            require(pick_polygon(data["pick_area"]).covers(LineString(draft["points"])),
+                    "Route extends outside the pick area")
             draft["pick_area"] = data["pick_area"]
         return draft
 

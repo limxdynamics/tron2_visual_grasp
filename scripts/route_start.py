@@ -35,7 +35,7 @@ def main() -> int:
                                  port=args.web_port, host=args.web_host)
         if args.check:
             launcher.inspect()
-            print("[Check] PASS：配置/进程检查通过；未启动导航栈或任务。")
+            print("[Check] PASS: configuration and process checks passed; navigation stack and task not started.")
             return 0
 
         def stop(_signal, _frame):
@@ -44,10 +44,10 @@ def main() -> int:
         signal.signal(signal.SIGTERM, stop)
         return launcher.run()
     except KeyboardInterrupt:
-        print("已中断；请核对服务状态后继续。", file=sys.stderr)
+        print("Interrupted; check service state before continuing.", file=sys.stderr)
         return 130
     except Exception as exc:
-        logging.error("一键启动失败：%s", exc)
+        logging.error("One-command startup failed: %s", exc)
         return 2
 
 

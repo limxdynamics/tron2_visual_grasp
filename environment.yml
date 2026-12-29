@@ -1,4 +1,4 @@
-name: pickpicktron2
+name: tron2_visual_grasp
 channels:
   - conda-forge
   # - defaults
@@ -21,3 +21,4 @@ dependencies:
       - pyAgxArm @ git+https://github.com/agilexrobotics/pyAgxArm.git@e7aef17d54cac80cbaeb1b4110ab3d8f1337a95b
       - python-can>=3.3.4      # pyAgxArm imports CAN message types
       - typing_extensions>=4.0 # pyAgxArm type imports
+      - ruff==0.17.8           # narrow correctness lint, see ruff.toml

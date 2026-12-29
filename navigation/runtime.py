@@ -67,16 +67,16 @@ class Workspace:
     def problems(self) -> list[str]:
         required = (self.ros_setup, self.system_python, self.launcher,
                     self.root / "build/native_fast_lio/install/setup.bash")
-        problems = [f"缺少文件：{path}" for path in required if not path.exists()]
+        problems = [f"Missing file: {path}" for path in required if not path.exists()]
         if not any((self.root / sub / "install/setup.bash").is_file()
                    for sub in ("build/permissive_scan", "SCAN-Planner-ros2-community")):
-            problems.append(f"SCAN-Planner 未编译：{self.root}/build/permissive_scan")
+            problems.append(f"SCAN-Planner is not built: {self.root}/build/permissive_scan")
         return problems
 
     def require_ready(self) -> None:
         problems = self.problems()
-        require(not problems, "导航工作区不完整（先按 tron2-navigation-ros2 的 install.sh full-nx 编译）：" +
-                "；".join(problems))
+        require(not problems, "Navigation workspace is incomplete (first build it with install.sh full-nx "
+                "in tron2-navigation-ros2): " + "; ".join(problems))
 
 
 class BridgeProcess:
@@ -95,7 +95,7 @@ class BridgeProcess:
     def start(self, timeout: float = 15.0) -> None:
         require(self._process is None, "bridge already started")
         for path in (self._workspace.ros_setup, self._workspace.system_python):
-            require(path.exists(), f"缺少 ROS 2 运行环境：{path}")
+            require(path.exists(), f"Missing ROS 2 runtime: {path}")
         self._process = subprocess.Popen(
             ["bash", "--noprofile", "--norc", "-c", SOURCE_AND_EXEC, str(self._workspace.ros_setup),
              str(self._workspace.system_python), str(BRIDGE_SCRIPT), json.dumps(self._options)],
@@ -106,7 +106,7 @@ class BridgeProcess:
         threading.Thread(target=self._read_stderr, name="nav-bridge-stderr", daemon=True).start()
         if not self.ready.wait(timeout):
             self.close()
-            raise RouteError("ROS 2 桥接进程未就绪：" + " | ".join(self.stderr_tail[-5:]))
+            raise RouteError("ROS 2 bridge process is not ready: " + " | ".join(self.stderr_tail[-5:]))
 
     def _read(self) -> None:
         assert self._process is not None and self._process.stdout is not None
@@ -131,7 +131,7 @@ class BridgeProcess:
         return self._process is not None and self._process.poll() is None and self.ready.is_set()
 
     def send(self, command: dict[str, Any]) -> None:
-        require(self.alive(), "ROS 2 桥接进程已退出")
+        require(self.alive(), "ROS 2 bridge process exited")
         assert self._process is not None and self._process.stdin is not None
         with self._write_lock:
             self._process.stdin.write(json.dumps(command, allow_nan=False) + "\n")
@@ -167,14 +167,15 @@ class NavStack:
     def preflight(self) -> None:
         self._workspace.require_ready()
         survivors = stack_processes()
-        require(not survivors, "已有雷达/导航进程在运行，拒绝叠加启动：" + "；".join(survivors[:3]))
+        require(not survivors, "LiDAR/navigation processes are already running; "
+                "refusing to start another stack: " + "; ".join(survivors[:3]))
 
     def start(self, *, localization_pcd: Path, tomogram: Path, obstacle_avoidance: bool,
               profile: dict[str, Any], max_speed: float) -> None:
-        require(self._process is None or self._process.poll() is not None, "导航栈已在运行")
+        require(self._process is None or self._process.poll() is not None, "Navigation stack is already running")
         self.preflight()
         for path in (localization_pcd, tomogram):
-            require(path.is_file(), f"缺少地图文件：{path}")
+            require(path.is_file(), f"Missing map file: {path}")
         speed = min(max_speed, 0.6 if not obstacle_avoidance else 0.8)
         env = clean_env(self._workspace.domain_id, {
             "LOCALIZATION_MAP": str(localization_pcd), "PCT_TOMOGRAM": str(tomogram),

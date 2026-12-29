@@ -35,7 +35,9 @@ def require_free_port(port: int, host: str = LOOPBACK_HOST) -> None:
         try:
             listener.bind((host, port))
         except OSError as exc:
-            raise RouteError(f"端口 {port} 已被占用；请先正常退出旧业务，不会另起一份") from exc
+            raise RouteError(
+                f"Port {port} is already in use; stop the existing service normally first "
+                "(a second instance will not be started)") from exc
 
 
 class RouteLauncher:
@@ -63,8 +65,9 @@ class RouteLauncher:
         require_free_port(self.port, self.host)
         self.workspace.require_ready()
         survivors = stack_processes()
-        require(not survivors, "已有雷达/导航进程在运行（另一份导航或手动 navi.sh）：" + "；".join(survivors[:3]))
-        print(f"[Check] 导航工作区：{self.workspace.root}；无残留雷达/导航进程")
+        require(not survivors, "LiDAR/navigation processes are already running "
+                "(another navigation instance or manual navi.sh): " + "; ".join(survivors[:3]))
+        print(f"[Check] Navigation workspace: {self.workspace.root}; no leftover LiDAR/navigation processes")
 
     def _acquire_lock(self) -> None:
         directory = self.project / "captures/route-start"
@@ -75,7 +78,7 @@ class RouteLauncher:
         try:
             fcntl.flock(self._instance_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
-            raise RouteError("已有一键启动器运行；不要启动第二份") from exc
+            raise RouteError("Another launcher instance is already running; do not start a second") from exc
 
     def _web_ready(self) -> bool:
         require(self._web is not None, "web process missing")
@@ -84,23 +87,26 @@ class RouteLauncher:
                 data = json.loads(response.read(131073))
         except (urllib.error.URLError, TimeoutError, ConnectionError):
             return False
-        require(data.get("process_id") == self._web.pid, "网页端口不是本启动器启动的进程；拒绝接管")
+        require(data.get("process_id") == self._web.pid,
+                "The web port belongs to a process not started by this launcher; refusing to take over")
         return bool((data.get("navigation") or {}).get("runtime_ok"))
 
     def _check_web(self) -> None:
         if self._web is not None and self._web.poll() is not None:
-            raise RouteError(f"网页业务已退出，exit={self._web.returncode}；查看 {self.log_dir}/web.log")
+            raise RouteError(f"Web service exited, exit={self._web.returncode}; check {self.log_dir}/web.log")
 
     def _shutdown_web(self) -> None:
         process = self._web
         if process is None or process.poll() is not None:
             return
-        print(f"[Stop] 正常退出网页业务 PID {process.pid}（同时停止它启动的导航栈），等待清理；不会强杀", flush=True)
+        print(f"[Stop] Shutting down web service PID {process.pid} normally "
+              "(also stopping its navigation stack); waiting for cleanup; no force-kill", flush=True)
         process.send_signal(signal.SIGINT)
         try:
             process.wait(timeout=120)
         except subprocess.TimeoutExpired as exc:
-            raise RouteError(f"网页业务 PID {process.pid} 尚未退出；请检查实体机器人和日志。没有发送 SIGKILL。") from exc
+            raise RouteError(f"Web service PID {process.pid} has not exited; check the physical robot and logs. "
+                             "SIGKILL was not sent.") from exc
 
     def run(self) -> int:
         try:
@@ -109,7 +115,7 @@ class RouteLauncher:
             self.log_dir = self.project / "captures/route-start" / (
                 time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:8])
             self.log_dir.mkdir(mode=0o700)
-            print(f"[Start] 日志目录：{self.log_dir}", flush=True)
+            print(f"[Start] Log directory: {self.log_dir}", flush=True)
             if self.stop_requested.is_set():
                 return 130
             command = [str(self.project / "run.sh"), "route", "--config", str(self.config_path),
@@ -118,7 +124,7 @@ class RouteLauncher:
                 command.append("--allow-motion")
             self._log = (self.log_dir / "web.log").open("wb")
             self._web = subprocess.Popen(command, cwd=self.project,
-                                         env=dict(os.environ, REBOT_PYTHON=sys.executable, PYTHONUNBUFFERED="1"),
+                                         env=dict(os.environ, TRON2_PYTHON=sys.executable, PYTHONUNBUFFERED="1"),
                                          stdin=subprocess.DEVNULL, stdout=self._log, stderr=subprocess.STDOUT,
                                          start_new_session=True)
             deadline = time.monotonic() + self.startup_timeout
@@ -126,18 +132,24 @@ class RouteLauncher:
                 self._check_web()
                 if self._web_ready():
                     break
-                require(time.monotonic() < deadline, f"启动就绪超时：ROS 2 桥接未就绪；查看 {self.log_dir}/web.log")
+                require(time.monotonic() < deadline,
+                        f"Timed out waiting for startup readiness: ROS 2 bridge is not ready; "
+                        f"check {self.log_dir}/web.log")
             if self.stop_requested.is_set():
                 return 130
             self.ready.set()
             if self.host == LAN_HOST:
-                print(f"\n[Ready] 网页（已显式开放到局域网，无认证/TLS，仅限可信网络）："
-                      f"http://<本机IP>:{self.port}/")
+                print(f"\n[Ready] Web UI (explicitly exposed to the LAN; no authentication/TLS; "
+                      "trusted networks only): "
+                      f"http://<this-host-IP>:{self.port}/")
             else:
-                print(f"\n[Ready] 网页（仅本机）：http://127.0.0.1:{self.port}/")
-                print("远程访问请用 SSH 端口转发，或显式加 --web-host 0.0.0.0（无认证/TLS，仅限可信网络）。")
-            print("尚未启动导航栈或任务。请在网页取得控制权、选图定位（可选避障开关）、画线并确认。")
-            print("保持此终端。退出前先在网页停止任务；Ctrl+C 正常退出网页业务及其导航栈。", flush=True)
+                print(f"\n[Ready] Web UI (local only): http://127.0.0.1:{self.port}/")
+                print("For remote access, use SSH port forwarding or explicitly add "
+                      "--web-host 0.0.0.0 (no authentication/TLS; trusted networks only).")
+            print("Navigation stack and task are not started yet. In the web UI, acquire control, "
+                  "select and localize a map (optional obstacle-avoidance switch), draw a route and confirm.")
+            print("Keep this terminal open. Stop the task in the web UI before exiting; "
+                  "Ctrl+C shuts down the web service and its navigation stack normally.", flush=True)
             while not self.stop_requested.wait(0.5):
                 self._check_web()
             return 0

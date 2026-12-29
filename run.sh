@@ -123,8 +123,22 @@ export PYTHONPATH="${PROJECT_ROOT}${PYTHONPATH:+:${PYTHONPATH}}"
 export PYTHONUNBUFFERED=1
 
 cd "${PROJECT_ROOT}"
-if [[ "${command}" != "dry-run" && "${command}" != "demo" && "${command}" != "pose" && "${command}" != "route-status" && "${command}" != "nav-map" &&
-      ! ( "${command}" == "route" && " $* " == *" --offline "* ) ]] && [[ ! " $* " == *" --dry-run "* ]]; then
+warn_motion=1
+case "${command}" in
+    dry-run|demo|pose|detect|route-status|nav-map)
+        warn_motion=0
+        ;;
+    grasp)
+        if [[ " $* " == *" --dry-run "* ]]; then warn_motion=0; fi
+        ;;
+    route)
+        if [[ " $* " == *" --offline "* ]]; then warn_motion=0; fi
+        ;;
+    route-start)
+        if [[ " $* " == *" --check "* || " $* " == *" --no-motion "* ]]; then warn_motion=0; fi
+        ;;
+esac
+if (( warn_motion )); then
     echo "[run.sh] ${script} may drive the robot. Keep the emergency stop in hand."
 fi
 exec "${PYTHON}" "${script}" "${args[@]}" "$@"

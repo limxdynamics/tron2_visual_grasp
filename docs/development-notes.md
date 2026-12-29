@@ -91,3 +91,29 @@ The configuration comments retain the measured context, current values and safe
 tuning directions. This section is retained only as historical rationale for why
 the approach controller has explicit dead bands, hysteresis and acceleration
 limits.
+
+## Web console and map-preview implementation notes
+
+These implementation details used to be repeated in the README. Operator setup and
+shutdown remain in [the route SOP](route-startup-sop.md).
+
+- **Port reuse after shutdown.** After a normal exit the web port can be reused
+  immediately. Preflight and the web server share the bind/address-reuse policy:
+  closed TCP connections in `TIME_WAIT` are not reported as occupied, while a
+  different process still listening on that port is still rejected.
+- **Bounded map thumbnails.** The route page builds a bounded preview locally
+  without sending the whole map to the controller. Binary P5 images sample chosen
+  rows and pixel centres into a nearest-neighbour thumbnail whose longest side is
+  1600 pixels; the full source raster is not decoded. Supported inputs include
+  8/16-bit PGM with at most 2 MB per decoded source row, an 8 GiB file cap and a
+  1,000,000-pixel per-side cap. ASCII P2 keeps the earlier 32M-pixel / 128 MB
+  budget and must be converted to P5 above that. Previews preserve the original
+  map resolution, origin and rotation for coordinate conversion; they do not
+  modify localization maps or relax controller map/collision limits. Thumbnails
+  can omit small features and are not evidence that a path is clear.
+- **GatedRobot forwarding.** `GatedRobot` gates chassis velocity only; arm servo
+  and stop-servo calls still pass through to the underlying driver. Grasp
+  capability detection checks the instance's actually bound method, so a wrapped
+  TRON2 driver keeps tracking support when explicitly enabled. Tracking remains
+  disabled by default for single-localization grasps, and drivers without a
+  servo implementation keep the blocking grasp path.

@@ -8,6 +8,7 @@ import time
 from abc import ABC, abstractmethod
 from collections import deque
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 import cv2
 import numpy as np
@@ -20,6 +21,9 @@ if TYPE_CHECKING:
     from werkzeug.serving import BaseWSGIServer
 
 
+_STATE_CHANGING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
 def encode_preview_jpeg(bgr: np.ndarray, max_width: int, quality: int) -> bytes | None:
     """Encode at display size: full-res JPEG stalls the caller's control loop."""
     height, width = bgr.shape[:2]
@@ -28,6 +32,41 @@ def encode_preview_jpeg(bgr: np.ndarray, max_width: int, quality: int) -> bytes 
                          interpolation=cv2.INTER_AREA)
     ok, buf = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
     return buf.tobytes() if ok else None
+
+
+def _netloc(url: str) -> str | None:
+    try:
+        return urlsplit(url).netloc.lower()
+    except ValueError:
+        return None
+
+
+def is_cross_origin_request(request: Any) -> bool:
+    """Return whether browser provenance headers point at another origin.
+
+    Requests without provenance headers (curl, tests) are accepted. ``Origin: null``
+    has no netloc and is therefore rejected, as are malformed URLs.
+    """
+    host = request.host.lower()
+    origin = request.headers.get("Origin")
+    if origin is not None:
+        if _netloc(origin) != host:
+            return True
+    else:
+        referer = request.headers.get("Referer")
+        if referer is not None and _netloc(referer) != host:
+            return True
+    return request.headers.get("Sec-Fetch-Site") == "cross-site"
+
+
+def register_same_origin_guard(app: Flask) -> None:
+    """Reject cross-site state-changing requests before any console route runs."""
+    from flask import jsonify, request
+
+    @app.before_request
+    def same_origin_guard():
+        if request.method in _STATE_CHANGING_METHODS and is_cross_origin_request(request):
+            return jsonify(error="Cross-origin request rejected"), 403
 
 
 class Console(ABC):
@@ -119,6 +158,7 @@ class Console(ABC):
         from flask import Flask, Response
 
         app = Flask(type(self).__module__)
+        register_same_origin_guard(app)
         self.vision.register(app)
 
         @app.get("/snapshot/<view>")

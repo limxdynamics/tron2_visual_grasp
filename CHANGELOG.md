@@ -22,9 +22,21 @@ releases yet; the current state is tracked under **Unreleased**.
 - The conda environment is named `tron2_visual_grasp`. `run.sh` still accepts
   the legacy `pickpicktron2` environment as a fallback. Use `TRON2_PYTHON` to
   select another interpreter; `REBOT_PYTHON` remains a compatibility alias.
+- Both READMEs now distinguish the camera-only `dry-run` from calibration and
+  route dry-run, clarify `detect` versus `/vision`, list the real motion
+  exceptions accurately, document `home` options, add a terminology table, and
+  compare ordinary route pickup with corridor pickup and full-court scanning.
+- Hand-eye calibration instructions now cover clearance, marker placement and
+  quality gates; full-court scan instructions now require verifying
+  `scan_joints`, measuring `ground_z_in_body_m` and `robot_radius_m`, and
+  clearing the raised-arm workspace. Low-level map/port implementation notes
+  moved to [development notes](docs/development-notes.md).
 
 ### Fixed
 
+- Console write/control endpoints now reject cross-site browser requests using
+  `Origin`, `Referer` and `Sec-Fetch-Site`, covering the legacy grasp debug
+  commands, `/vision/settings`, click/set controls, and the route console.
 - Arm-driving CLI entry points handle a normal `SIGTERM` (`kill <PID>`) by
   unwinding through the same cleanup path as Ctrl+C. Repeated SIGTERM signals
   are ignored while cleanup is running; `kill -9` and broken SSH sessions still

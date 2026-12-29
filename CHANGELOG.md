@@ -26,6 +26,11 @@ releases yet; the current state is tracked under **Unreleased**.
   route dry-run, clarify `detect` versus `/vision`, list the real motion
   exceptions accurately, document `home` options, add a terminology table, and
   compare ordinary route pickup with corridor pickup and full-court scanning.
+  The English README now keeps route pickup as its own Section 7, matching the
+  Chinese structure, and both languages follow the condensed scan/startup flow.
+  Initialization wording now includes a confirmed full-court scan, scan order
+  and ROI retest guidance are corrected, and motion changes require documented
+  low-speed real-robot validation rather than only `dry-run`/`detect`.
 - Hand-eye calibration instructions now cover clearance, marker placement and
   quality gates; full-court scan instructions now require verifying
   `scan_joints`, measuring `ground_z_in_body_m` and `robot_radius_m`, and

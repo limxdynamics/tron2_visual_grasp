@@ -162,7 +162,7 @@ GitHub Actions 会在每次 push 和 pull request 时运行完整测试和一组
 
 | 术语 | 含义 |
 |------|------|
-| ServoP | TRON2 普通臂的流式笛卡尔位姿接口（`request_yg_servop`）。本工程常用 `separate` 普通臂模式；具体报文坐标约定见上文协议表。 |
+| ServoP | TRON2 普通臂的流式笛卡尔位姿接口（`request_yg_servop`）。本工程常用 `separate` 普通臂模式；具体报文坐标约定见下文协议表。 |
 | WBT | TRON2 的全身控制模式。它与普通臂共用部分话题，但使用世界坐标；本工程只接受 `separate`，检测到 WBT 会拒绝启动。 |
 | accid | TRON2 控制器上报的机器人身份字符串（如 `WF_TRON2A_xxx`、`SF_...`），用于识别 WF/SF 机型；它不是固件版本号。 |
 | SCAN | 巡线导航栈的 SCAN-Planner 局部规划器，输出 `/sdk_cmd_vel`。它与本页的“全场扫描”（抬臂寻找网球的视觉功能）不是同一个概念。 |
@@ -340,7 +340,9 @@ ROI 在 `max_det` 截断前过滤整个候选，不裁图、不改变检测与�
 `grasp_pipeline.grasp.roi`（`left` / `right` / `top` / `bottom`，腕部画面四边各排除的比例，
 取值 `[0, 1)`，全为 `0` 关闭）限制蹲下后可选的球：抓取点（球心像素）在框外的候选标为无效，
 继续选其他球，不会因此直接结束拾取。只作用于蹲姿腕部相机选球（`grasp` 与 `route`），
-不影响站立观察/靠近；可选跟踪中的重检测不受限。网页 `wrist` 画面以青色框显示，可用 `dry-run` 调整。
+不影响站立观察/靠近；可选跟踪中的重检测不受限。网页 `wrist` 画面以青色框显示。**没有实时 ROI 调参页**：
+每改一次 `grasp_pipeline.grasp.roi`，都要重启并重跑一次 `./run.sh dry-run` 观察（它在一次感知后退出）；
+`./run.sh vision` 不做检测，也不显示 ROI。
 
 默认 `grasp_pipeline.grasp.tracking.enabled: false`：下蹲到观察位后，选定一颗球，
 一次求解其机械臂基座坐标和抓取朝向，再直接移动、合爪、收臂；机械臂运动期间不重新检测、
@@ -478,13 +480,13 @@ SCAN 超时、栈/桥退出会停车或转故障且不自动恢复；WF 站跪�
 
 完整流程：网页选图定位 → 点选折线、设速、确认 → 巡线检测 → 发现球后暂停并确认停车 →
 视觉靠近/下蹲抓取投放/收臂起身 → 检查定位和姿态 → 回到原有序线段继续。支持单程、
-有限往返和持续往返；仅就地投放。
+有限往返和持续往返；抓到球后在原地投放，不运送到指定投放点。
 
 终端（`route-start` 的 `web.log`）会输出 `[RouteScan]` 检测统计，字段定义见[开发记录](docs/development-notes.md)。
 
 ### 全场扫描前置条件与拾取边界
 
-全场扫描不是单纯的地图计算：确认扫描前，机器人会连接机械臂/腕部相机，把手臂抬到
+全场扫描不是单纯的地图计算：确认扫描后，机器人会连接机械臂/腕部相机，把手臂抬到
 `navigation.court_scan.scan_joints` 的高位并停留采样，然后再尝试降到观察位。**启动前必须清空机械臂
 上方和两侧、移开人员，并握好急停；确认该 6 关节姿态在实车上可达且不会碰撞。**
 
@@ -534,13 +536,13 @@ cd tron2_visual_grasp
 ```
 
 - 启动前停掉其他占用雷达或自行定位的服务；预检不杀其他进程。
-- 启用实车权限时网页先预热 YOLO；相机、动作驱动和机械臂只在网页明确启动实车任务后初始化。
+- 启用实车权限时网页先预热 YOLO；相机、动作驱动和机械臂只在网页明确启动实车任务或确认全场扫描后初始化。
   `--check`、离线模式和 `--no-motion` 不加载模型。
 - 退出前先在网页停止任务，再在启动终端按一次 `Ctrl+C`；日志在
   `captures/route-start/<本次目录>/`，失败的进程不会自动重启，旧运动许可不会恢复。
 - 检查通过不代表定位已收敛；`route-start` 不会自动启动任务或机器人运动。
 
-网页操作以实际页面和 SOP 为准；**只有网页明确启动实车任务后才初始化腕部相机、连接动作驱动并准备机械臂/夹爪。**
+网页操作以实际页面和 SOP 为准；**只有网页明确启动实车任务或确认全场扫描后，才初始化腕部相机、连接动作驱动并准备机械臂/夹爪。**
 不要在网页之外另开 LimX `navi.sh` 会话，它不能与网页同时控制路线。
 
 地图预览只由本地文件生成，不修改定位原图，也不放宽控制器限制；缩略图可能省略细小特征，不能据此证明通路安全。
@@ -677,5 +679,5 @@ https://www.ultralytics.com/license。
 - **问题、需求与咨询**：请在[本仓库提交 issue](https://github.com/limxdynamics/tron2_visual_grasp/issues)，并附上当前 commit、机器人型号和固件以及相关日志。
 - **安全问题**：请勿公开提交 issue，按 [LimX Dynamics 安全政策](https://github.com/limxdynamics/.github/blob/main/SECURITY.md) 报告。
 - **贡献**：请先阅读本仓库的[本地贡献指南](CONTRIBUTING.md)，其中说明环境、测试和拉取请求流程；也请参阅[组织级贡献指南](https://github.com/limxdynamics/.github/blob/main/CONTRIBUTING.md)。超出小修复的改动请先创建 issue 讨论。
-- **测试与 CI**：安装章节中的离线测试和 Ruff 正确性检查会在每次 push 和 pull request 时由 GitHub Actions 运行；涉及运动的修改还应在真机上检查 `./run.sh dry-run` 与 `./run.sh detect`。
+- **测试与 CI**：安装章节中的离线测试和 Ruff 正确性检查会在每次 push 和 pull request 时由 GitHub Actions 运行。涉及运动的修改还必须在清场、急停就绪、有人看护的条件下做低速实机验收，并记录机器人型号、控制器固件/协议、commit 和结果；`dry-run` 与 `detect` 只检查感知，不能代替运动验收。
 - **社区与商务合作**：加入[微信开发者社区](https://github.com/limxdynamics/limxdynamics/blob/main/doc/wechat_qr.png) 或联系 [opensource@limxdynamics.com](mailto:opensource@limxdynamics.com)。

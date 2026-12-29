@@ -156,7 +156,7 @@ Recommended first-run order:
 ./run.sh route-start   # 7. route pickup (see below)
 ```
 
-Current parameter values are in [config/default.yaml](config/default.yaml); this page describes behavior and intentionally does not duplicate tuning numbers. Historical tuning records are in [development notes](docs/development-notes.md).
+Current parameter values are in [config/default.yaml](config/default.yaml); this page describes behavior and intentionally does not duplicate tuning numbers. Historical tuning records are in [development notes](docs/development-notes.md). Route pickup is covered separately in Section 7.
 
 `dry-run` **is not a hand-eye calibration check**: it does not connect to the robot, load the hand-eye result under `config/calibration/`, solve a grasp pose in the arm-base frame or apply `min_base_x_m`. It skips the visual approach/arrival gate, **but it still waits for a target in the watch camera**, then performs one wrist-camera candidate pass and exits. If no target ever appears, it waits on the watch view until Stop or Ctrl+C. It checks the camera image, detections and camera-side geometry only; calibration accuracy, the base-frame grasp point and motion safety still require a cleared area, the emergency stop and a low-speed real-robot test.
 
@@ -166,7 +166,7 @@ For exposure/white-balance tuning use `./run.sh vision`: it opens only the camer
 
 | Term | Meaning here |
 |------|--------------|
-| ServoP | TRON2's streaming Cartesian pose request (`request_yg_servop`). This project normally uses the `separate` arm mode; see the protocol table above for frame conventions. |
+| ServoP | TRON2's streaming Cartesian pose request (`request_yg_servop`). This project normally uses the `separate` arm mode; see the protocol table below for frame conventions. |
 | WBT | TRON2 whole-body control mode. It shares some arm topics but uses world coordinates; this project accepts only `separate` and refuses to start in WBT. |
 | accid | Robot identity string reported by the TRON2 controller (for example `WF_TRON2A_xxx` or `SF_...`), used to identify WF/SF chassis type. It is not a firmware version. |
 | SCAN | The route navigation stack's SCAN-Planner local planner, which publishes `/sdk_cmd_vel`. It is unrelated to this project's “full-court scan” arm-raised ball search. |
@@ -248,245 +248,6 @@ interpolation and tracking targets. Arrival still requires feedback.
 
 ---
 
-### Web route pickup (`route`)
-
-`route` and `route-start` must run on the robot's Orin NX with the navigation stack
-and this project's conda environment installed there; they start the stack locally.
-The console is loopback-only by default; see [Web consoles](#web-consoles).
-
-**Language note:** Runtime diagnostics are in English. The route web console and
-its parameter labels are still Chinese-only; the UI labels quoted below are the
-Chinese text.
-
-#### Three route pickup modes
-
-| Mode | Route source and switch | Pickup rule |
-|------|-------------------------|-------------|
-| Ordinary route (default) | Draw the route in the web page; `navigation.route_pickup.enabled: false`, no pick area needed | While following, the camera confirms a target, the route pauses, and the normal visual approach/squat/grasp runs. Targets are not filtered by map distance and need not be near the route; corridor target locking is off. |
-| Hand-drawn corridor pickup | Draw the route and set `navigation.route_pickup.enabled: true` with `half_width_m` | Camera, depth, hand-eye/TCP and fresh localization project the ball into map coordinates. Only balls within `half_width_m` of the **original route** are considered, and they are picked nearest-first by horizontal base-centre distance. |
-| Full-court scan | Draw a pick area and press “全场扫描”; uses `navigation.court_scan`, not `route_pickup.enabled` | Raises the arm, scans and generates a route. See the next section for prerequisites, authorization and pickup boundaries. |
-
-A route with a pick area follows full-court-scan rules; `route_pickup.enabled` only controls the hand-drawn corridor mode. Drawn no-go zones guide planning, not reactive collision avoidance during off-route pickup.
-
-Route pickup uses the LimX open-source
-[tron2-navigation-ros2](https://github.com/limxdynamics/tron2-navigation-ros2) stack
-(ROS 2 Humble on the robot's Orin NX, `10.192.1.3`): RoboSense LiDAR driver → FAST-LIO
-localization → PCT global planner → SCAN-Planner local planner with real-time obstacle
-avoidance. Build it with its `./install.sh full-nx` and set its path in
-`navigation.ros2.navigation_root`. FAST-LIO and PCT come from the GPL companion
-repositories `tron2-navigation-fastlio-gpl` and `tron2-navigation-pct-gpl`; they run as
-separate processes and are not part of this repository.
-
-- The web app starts/stops the stack per map itself
-  (`run_fast_lio_navigation_humble.sh` with explicit `LOCALIZATION_MAP`/`PCT_TOMOGRAM`,
-  `CHASSIS_OUTPUT_MODE=off`, `START_PAUSED=true`). The stack's own chassis WebSocket
-  bridge stays off.
-- ROS 2 is reached through a subprocess bridge, [navigation/ros_bridge.py](navigation/ros_bridge.py),
-  run with the system `/usr/bin/python3` after sourcing `/opt/ros/humble/setup.bash`;
-  the conda env never imports `rclpy`. It reads `/pose_stamped` and `/sdk_cmd_vel` and
-  publishes `/pct_path` (the drawn route densified as SCAN's reference path),
-  `/scan_planner/pause` (level-triggered), `/navigation/cancel` and `/initialpose`.
-  `ROS_DOMAIN_ID` defaults to 26 (`navigation.ros2.domain_id`).
-- SCAN's `/sdk_cmd_vel` reaches the base only through the single motion gate
-  [RouteMotionGate](route/motion.py), via the TRON2 WebSocket `request_twist`, after
-  `--allow-motion` and explicit web confirmation. A second `/sdk_cmd_vel` subscriber
-  (e.g. LimX `navi.sh nav` with its bridge) blocks motion.
-- [NavRouteClient](navigation/client.py) and [RouteExecutor](navigation/executor.py)
-  run the legs: approach to A when farther than `approach_threshold_m`, outbound, return,
-  endpoint dwell, round trips, and rejoining the original segment after a pause.
-  Safety: task lease, pose freshness (`pose_timeout_s`), pose stamp age
-  (`pose_stamp_age_limit_s`; `null` disables it when the LiDAR clock is not synced with the NX),
-  SCAN command timeout (`cmd_timeout_s`) → zero velocity, stack/bridge exit → fault.
-  There is no automatic recovery.
-
-Recommended everyday entry:
-
-```bash
-./run.sh route-start
-```
-
-Preflight checks that the navigation workspace is built, no stray LiDAR/navigation
-processes are running and the web port is free;
-it then runs the web app and waits for the bridge. It never localizes or starts motion:
-use the web flow. Keep the launcher terminal open; Ctrl+C stops the web app, which stops
-the stack. Logs are in `captures/route-start/<run>/`. Failed processes are not
-auto-restarted. After normal shutdown, the same web port can be reused immediately.
-
-Any other service that runs its own LiDAR driver or localization must be stopped
-before startup; preflight refuses to start while such processes are alive.
-`--check` inspects configuration/processes only and starts nothing; `--no-motion` omits
-real-motion permission.
-
-For operator startup, shutdown and troubleshooting, follow the
-[standard startup SOP (Chinese)](docs/route-startup-sop.md).
-
-**Localization.** In the page, the "设置初始位姿" tool sets the initial pose (press at
-the robot's position, drag toward its heading; otherwise
-`navigation.ros2.default_initial_pose` is used). "使用此图定位" starts the stack for the
-map, sends `/initialpose` and waits for the ICP match up to `localization_timeout_s`;
-"重发位姿" re-sends the pose. Refresh the browser and acquire control again after
-restarting Python; old tokens cannot control the new process.
-
-**Obstacle avoidance.** `navigation.ros2.obstacle_avoidance` (default `true`) and the
-web checkbox "实时避障" are applied when localizing; switching restarts the stack.
-With it off, people and obstacles are not detected and the stack caps linear speed
-at 0.60 m/s.
-
-**Robot type.** `navigation.ros2.robot_type: auto|WF|SF` selects wheel-foot (WF) or
-sole-foot (SF). `auto` reads the chassis identity (accid such as `WF_TRON2A_xxx` /
-`SF_...`) that the robot pushes over `ws://10.192.1.2:5000`, or `robot.tron2.accid` if
-set. Per-type limits live in `navigation.ros2.profiles.{WF,SF}`: `max_linear_mps` (also
-caps the web route speed), `max_angular_rps`, `max_reverse_mps`, `allow_lateral`,
-`base_yaw_offset_deg` (60 = LimX TRON2 value) and `stack_env` (extra launcher
-environment). The SF values are conservative defaults.
-
-**Maps.** The project catalog is `config/nav_maps/<name>/`: `limx.yaml` + `limx.pgm`
-(web preview; routes in `config/drawn_routes` are keyed by map name) and `nav.yaml`
-(`localization_pcd` and tomogram paths).
-
-```bash
-./run.sh nav-map list
-./run.sh nav-map add <map> [--force]  # register a LimX navi.sh map
-./run.sh nav-map check <map>          # re-score preview/PCD alignment
-```
-
-`add` registers a map built with LimX `./navi.sh map/save/pct` (`fast_lio_<name>` files)
-and generates a preview PGM from the PCD.
-
-```bash
-./run.sh route-status                          # read-only JSON diagnostics
-./run.sh route-status --seconds 3              # plus live topic listening
-```
-
-The `route` command serves the route editor on port 8899 (loopback only by default):
-map localization, ordered
-points, numeric speed, save/load, outbound/round trips, explicit start, pause/resume and
-stop. Hardware is created only after the user confirms a real task. On detection, the
-mission pauses the route, waits for the motion gate to hand over and fresh observed
-stationarity, runs existing approach/pick/drop/stand logic, and rejoins the same route
-segment. Manual pauses and faults do not automatically resume. Balls are only dropped
-locally in this mode.
-
-Active route scanning waits for a new camera frame without an extra delay after detection.
-The `[RouteScan]` line in the terminal (`web.log` for `route-start`) reports active detection FPS
-and mean frame wait, detector (including pre/postprocessing), and complete scan cycle times in ms.
-Skipped scans and pickup time are excluded; this is not browser preview FPS.
-
-The page is a full-screen map (drawing tools top-left, wrist-camera picture-in-picture
-bottom-right) with a side panel: **Task** guides 1 localize → 2 plan route (hand-drawn
-or full-court scan) → 3 run with a "next step" hint, **Params** holds the live runtime
-tuning, **Log** shows task events and raw diagnostics. The sticky action bar holds
-Dry-run / Start / Pause / Resume / Stop. Right-click or Esc ends drawing; Ctrl+Z undoes.
-
-#### Full-court scan prerequisites and pickup boundary
-
-This is not a map-only calculation. To confirm a scan, the robot connects the arm and
-wrist camera, raises the arm to `navigation.court_scan.scan_joints`, dwells to sample,
-then tries to lower it to the watch pose. **Before starting, clear the space above and
-to both sides of the arm, remove people, keep the emergency stop ready, and verify on
-the real robot that the six-joint pose is reachable and collision-free.**
-
-The program only checks that the following values are configured; it cannot know whether
-they are correct for your robot:
-
-- `navigation.court_scan.scan_joints`: six raised-arm joints. The shipped value is a high
-  downward-looking pose. Re-check reachability after changing robot, gripper or camera mount.
-- `navigation.court_scan.ground_z_in_body_m`: ground height relative to the localized body
-  origin (normally negative). **Measure it while standing; do not blindly reuse the
-  shipped `-0.72` placeholder.** Far, shallow rays are sensitive: 5 cm of error at 10 m
-  can move a projection by about 0.3 m, and it changes the generated route.
-- `navigation.court_scan.planner.robot_radius_m`: maximum distance from base centre to
-  the outer footprint, used to leave clearance around the pick area and no-go zones during
-  initial planning. The shipped value is `0`, meaning no footprint clearance has been verified;
-  measure it for the actual robot.
-- With the robot standing on the long side of the court, localization must be stable. Scanning
-  requires valid eye-in-hand calibration, TCP feedback and a fresh map pose; it projects color
-  detections using the configured ground plane rather than wrist depth.
-  Loss of localization, missing calibration or an unreachable scan joint stops the scan.
-- **Real-robot authorization:** when starting with `./run.sh route`, pass `--allow-motion` and
-  confirm the scan in the web page; without authorization the scan button/API is rejected.
-  `route-start` allows real motion by default but still requires a per-scan web confirmation.
-
-At the end the arm tries to return to `mission.watch_joints`; do not treat “scan complete”
-as an arm-stowed state. Full-court scans use the drawn area and `robot_radius_m` clearance for initial planning only.
-During execution, the first frame with a matching ball pauses navigation, including on the way
-to the start, during turns, rejoining and endpoint dwell. Pickup still requires a stable depth
-lock, but the ball need not be inside the area or near the route. Scanning resumes without a
-cooldown, even for the same ball; a persistent unpickable detection can interrupt the route repeatedly.
-The area is not a live geofence: the base can cross its edge without stopping.
-Keep space clear on both sides of the edge. Stale localization still stops motion.
-Drawn no-go zones guide planning, not reactive obstacle avoidance during pickup.
-
-For hand-drawn routes, `navigation.route_pickup.enabled` (off by default) enables
-the route corridor and nearest-first per-ball pickup described below. It overrides
-`mission.target_priority` and crouched multi-pick in this mode only; the
-`grasp` entry is unchanged. Targets need real aligned depth, intrinsics, hand-eye/TCP and fresh full
-map orientation; they are ranked by horizontal metric distance from the base,
-not image center, confidence or optical-axis depth. Only targets within `half_width_m`
-of the **original confirmed polyline** are considered. A world-space target is
-locked during approach and wrist grasp localization; missing/ambiguous targets
-do not trigger blind creep. By default, a successful wrist solve fixes the grasp
-pose for the entire arm motion without further detection. Explicitly enabling arm
-tracking retains the same target lock and disables blind near-field commit.
-
-Each ball gets its own approach/stop/squat/grasp/drop/stand cycle, then the current
-view is re-ranked. Batch collection returns to the original route when no eligible
-ball remains or an attempt fails/reaches the movement boundary. Existing
-`mission.drop_joints` and its side-selection settings are reused, with alternating
-sides enabled by default in all mission modes. Both drop directions must be safe
-and calibrated for the intended receptacle.
-
-The blue route band (`half_width_m`) constrains the base **center**, not its full footprint.
-The motion gate checks fresh poses, route identity and predicted center motion
-before every command. Its reference never shifts to the last pickup. The
-soft-stop margin and prediction horizon are set by
-`navigation.route_pickup.stop_margin_m` / `prediction_s` in `config/default.yaml`.
-These are software constraints, not a physical guarantee against overshoot or
-localization error.
-`arm_base_in_body` must match the measured mounting transform if the arm and
-localized body frames differ (the default preserves the existing shared-base
-convention). The original route ID, leg and segment are retained on return.
-
-`RouteMotionGate` is the only chassis velocity writer: it switches between SCAN's
-route output and the visual approach, both through `request_twist`. It releases the
-base during WF kneeling and standing. External independent command sources must still be isolated or
-handled by verified hardware arbitration.
-
-```bash
-./run.sh route --offline          # local map/draft UI, no ROS 2/camera/actuators
-./run.sh route                    # localization and dry-run, no real task permission
-./run.sh route --allow-motion     # still requires web confirmation per task
-```
-
-Real motion needs the CLI option, per-task web confirmation, a single `/sdk_cmd_vel`
-consumer and fresh poses/leases. The configured
-`navigation.ros2.browser_heartbeat_required: false` lets a healthy started
-task continue when the browser closes, refreshes or disconnects. The 2-second
-browser lease still controls who may issue commands: after expiry a new page can
-claim ownership, invalidating the old token without resetting the route/count.
-Claiming never starts a READY task or resumes a manual pause automatically.
-Setting this option to true (also the default when omitted) retains the previous
-browser-timeout termination policy. The local task supervisor, task lease, pose and
-SCAN command timeouts, SDK watchdog and phase timeout remain in effect.
-
-The task still stops on SDK disconnect, navigation stack/bridge exit, stale poses,
-stale camera frames or failed recovery.
-**Closing the browser is not a stop command** in the configured mode; use Stop
-or the hardware emergency stop as appropriate. Software stop is cooperative
-and may finish safe arm/body recovery; it is not a hardware emergency stop.
-Remote access and the trust boundary are covered in [Web consoles](#web-consoles).
-Map previews are generated locally and do not modify localization maps or relax controller
-limits. Thumbnails may omit small features, and the green sector is nominal geometry, not
-verified detection or collision proof. Implementation limits for map previews and port reuse
-are in [development notes](docs/development-notes.md). Dry-run uses real localization, not
-simulated motion; browser checks do not certify real pickup, braking or total CPU.
-
-Ensure only one localization chain publishes `/pose_stamped`: do not run
-another LiDAR driver/localization service or a separate LimX `navi.sh` session
-alongside the web app.
-
----
-
 ## 4. Ball detection
 
 Detection uses an Ultralytics YOLO model, implemented in [utils/yolo_tennis.py](utils/yolo_tennis.py)
@@ -496,7 +257,7 @@ in `environment.yml`. Point `detection.yolo.model` at the model (default
 supported. Segmentation models use the instance mask for grasp depth; box-only models use
 the box's inscribed ellipse.
 
-Ultralytics YOLO is licensed under AGPL-3.0; the `ultralytics` package and the included trained weight are not covered by this repository's Apache-2.0 license. See [License and third-party notices](#9-license-and-third-party-notices) and [NOTICE](NOTICE).
+Ultralytics YOLO is licensed under AGPL-3.0; the `ultralytics` package and the included trained weight are not covered by this repository's Apache-2.0 license. See [License and third-party notices](#10-license-and-third-party-notices) and [NOTICE](NOTICE).
 
 Parameters are under `detection.yolo` in `config/default.yaml`:
 
@@ -610,7 +371,10 @@ centre pixel) lies outside the box is marked invalid and another ball is tried,
 so an out-of-ROI ball never ends the pickup by itself. It applies only to the
 crouched wrist-camera selection (`grasp` and `route`), not to watching/approach;
 re-detections during optional tracking are not filtered. The box is drawn in cyan
-on the web `wrist` view; tune it with `dry-run`.
+on the web `wrist` view. **There is no live ROI-tuning page**: after every
+`grasp_pipeline.grasp.roi` change, restart and re-run `./run.sh dry-run` to
+inspect it (it exits after one perception pass). `./run.sh vision` runs no
+detector and draws no ROI.
 This is not whole-arm trajectory, retraction or drop collision checking and does
 not replace controller collision protection or an emergency stop.
 
@@ -764,7 +528,108 @@ from the shipped values.
 
 ---
 
-## 7. Layout
+## 7. Web route pickup (`route`)
+
+`route` and `route-start` must run on the robot's Orin NX, where the navigation stack and this project's conda environment are installed; they start the stack locally. The console is loopback-only by default; see [Web consoles](#web-consoles). For on-site operation follow the [standard startup SOP (Chinese)](docs/route-startup-sop.md). **Language note:** the route console and its parameter labels are still Chinese-only; quoted UI labels below are the Chinese console text.
+
+### Three route pickup modes
+
+| Mode | Route source and switch | Pickup rule |
+|------|-------------------------|-------------|
+| Ordinary route (default) | Draw the route in the web page; `navigation.route_pickup.enabled: false`, no pick area needed | While following, the camera finds and confirms a target, the route pauses, and normal visual approach/squat/grasp runs. Targets are not filtered by map distance and need not be near the route; corridor target locking is off. |
+| Hand-drawn corridor pickup | Draw the route and set `navigation.route_pickup.enabled: true` with `half_width_m` | Camera, depth, hand-eye/TCP and fresh localization project the ball to map coordinates. Only balls within `half_width_m` of the **original route** are considered, and they are picked nearest-first by horizontal base-centre distance. |
+| Full-court scan | Draw a pick area and press “全场扫描”; uses `navigation.court_scan`, not `route_pickup.enabled` | Raises the arm, scans and generates a route. See the next section for prerequisites, authorization and pickup boundaries. |
+
+A route with a pick area follows full-court-scan rules; `route_pickup.enabled` only controls hand-drawn corridor pickup. Drawn no-go zones guide planning, not reactive collision avoidance during off-route pickup.
+
+Route following uses LimX's open-source [tron2-navigation-ros2](https://github.com/limxdynamics/tron2-navigation-ros2) (ROS 2 Humble, on the Orin NX; installation and mapping are in the SOP). The web app starts and stops the stack per map and keeps the stack's own chassis bridge off. `/sdk_cmd_vel` reaches the base only through the single motion gate [RouteMotionGate](route/motion.py) via `request_twist`, after `--allow-motion` and explicit web confirmation; a second `/sdk_cmd_vel` subscriber blocks motion. Task lease, pose freshness, SCAN timeout and stack/bridge exit stop or fault the task without automatic recovery; the gate releases the base during WF kneel/stand. Navigation processes, ROS topics, the bridge and leg execution are documented in [development notes](docs/development-notes.md).
+
+The entry is `./run.sh route` (route page on port 8899, loopback by default). Full flow: select map and localize → draw points and set speed → confirm → follow and detect → pause and confirm stop on a ball → visual approach/squat/grasp/drop/stow/stand → check localization → rejoin the original segment. One-way, limited round trips and continuous round trips are supported. Balls are dropped at the pickup location, not carried to a designated drop point. The terminal (`web.log` for `route-start`) prints `[RouteScan]` detection statistics; field definitions are in [development notes](docs/development-notes.md).
+
+### Full-court scan prerequisites and pickup boundary
+
+A full-court scan is not a map-only calculation: **after you confirm the scan**, the robot connects the arm and wrist camera, raises the arm to `navigation.court_scan.scan_joints`, samples, then tries to lower it to the watch pose. **Before starting, clear the space above and on both sides of the arm, remove people and keep the emergency stop ready; verify on the real robot that the six-joint pose is reachable and collision-free.**
+
+The program only checks whether the following values are configured; verify them for the real robot:
+
+- `navigation.court_scan.scan_joints`: six high raised-arm joints. Re-check reachability after changing robot, gripper or camera mount.
+- `navigation.court_scan.ground_z_in_body_m`: ground height relative to the localized body origin (usually negative). **Measure it while standing; do not directly reuse the shipped `-0.72` placeholder.** At 10 m, 5 cm of height error can shift a projection by about 0.3 m and changes the generated route.
+- `navigation.court_scan.planner.robot_radius_m`: maximum distance from base centre to the outer footprint; it leaves clearance around the pick area and no-go zones during initial planning. The shipped `0` means footprint clearance has not been verified.
+- Stand on the long side of the court with stable localization. Scanning needs valid eye-in-hand calibration, TCP feedback and a fresh map pose; it projects color rays onto the configured ground, not wrist depth. Loss of localization, missing calibration or an unreachable scan joint stops the scan.
+- **Real-robot authorization:** `./run.sh route` requires `--allow-motion` and web confirmation of the scan; without it the button/API is rejected. `route-start` allows real motion by default but still requires per-scan confirmation.
+
+At the end the arm tries to lower to `mission.watch_joints`; do not treat “scan complete” as arm-stowed.
+
+**Full-court scan:** the box only seeds ball selection and planning, and the planned route stays inside the box shrunk by `robot_radius_m`. During execution the route is only a search guide: any matching detection during travel, alignment, turns, rejoining or endpoint dwell pauses navigation. Pickup still needs stable depth and is not skipped because the ball is outside the box, was absent from the initial scan, or is more than 1 m from the route. It keeps picking the nearest visible balls, resumes the original route after the batch, and can retrigger on the next frame. There is no global or same-location cooldown; a persistently visible but unpickable target can repeatedly stop the route. Stale localization still stops motion, and manual pause or route completion does not auto-start pickup. Keep space clear inside and outside the box; no-go zones guide planning, not reactive off-route avoidance.
+
+**Hand-drawn corridor pickup** (`navigation.route_pickup.enabled: true`): off by default; enabling it overrides `target_priority` and crouched multi-pick in this mode only. Only balls with valid depth within `half_width_m` of the **original confirmed polyline** are considered; map-projected targets are picked nearest-first by horizontal base-centre distance. Missing depth, ambiguous matching, target loss or leaving the corridor ends that approach; no blind creep. Each ball gets an independent approach → stop → squat → grasp → drop → stow-arm → stand cycle, reusing `drop_joints` and `drop_alternate_side: true`; both sweep/drop sides must be safe. Blue is the base-centre corridor and green is nominal coverage. `half_width_m` constrains the base **center**, not the footprint, and the reference does not shift with pickups. Pickup is not inserted while starting, traveling to A or rejoining. `stop_margin_m` and `prediction_s` are software margins, not physical guarantees; validate localization error, braking and latency on site and reduce half-width/speed if needed. `arm_base_in_body` must be measured if it differs. After changes, stop normally, restart `./run.sh route --allow-motion`, refresh, reacquire control and re-confirm the route. Algorithm and safety-gate details are in [development notes](docs/development-notes.md).
+
+### Startup overview
+
+First-time setup (navigation workspace, conda environment, mapping) and daily web operation follow the [standard startup SOP (Chinese)](docs/route-startup-sop.md); this section keeps only the startup boundaries.
+
+```bash
+cd tron2_visual_grasp
+./run.sh route-start             # preflight and web startup; the web app starts the stack per map
+./run.sh route-start --check     # read-only check, starts nothing
+./run.sh route-start --no-motion # web cannot authorize a real task
+```
+
+- Before startup stop other services that use the LiDAR or localize independently; preflight does not kill other processes.
+- With real-motion permission the web app warms YOLO. The camera, action driver and arm are initialized only after explicit web confirmation of a real task **or a full-court scan**. `--check`, offline mode and `--no-motion` do not load the model.
+- Before exit stop the task in the web page and press Ctrl+C once in the launcher terminal. Logs are under `captures/route-start/<this run>/`; failed processes are not auto-restarted and old motion permission is not restored.
+- Passing preflight does not mean localization has converged; `route-start` does not start a task or move the robot by itself.
+
+Web operation follows the actual page and SOP. **The wrist camera, action driver and arm/gripper are initialized only after explicit web confirmation of a real task or a full-court scan.** Do not open a separate LimX `navi.sh` session; it cannot control this route alongside the web app.
+
+Map previews are generated locally, do not modify source maps or relax controller limits, and may omit fine features; the green layer is nominal coverage, not proof of detection, finding or collision safety. The control token is not user authentication; remote access and trust boundaries are in [Web consoles](#web-consoles). Preview and port reuse details are in [development notes](docs/development-notes.md).
+
+### Localization, obstacle avoidance and robot type
+
+**Localization.** In the page, the "设置初始位姿" tool sets the initial pose (press at the robot's position, drag toward its heading; otherwise `navigation.ros2.default_initial_pose` is used). "使用此图定位" starts the stack for the map and waits for the ICP match up to `localization_timeout_s`; "重发位姿" re-sends the pose. Refresh and reacquire control after restarting Python; old tokens cannot control the new process.
+
+**Obstacle avoidance.** `navigation.ros2.obstacle_avoidance` (default `true`) and the web checkbox "实时避障" apply at localization; switching restarts the stack. With it off, people and obstacles are not detected and the stack caps linear speed at 0.60 m/s.
+
+**Robot type.** `navigation.ros2.robot_type: auto|WF|SF` selects wheel-foot (WF) or sole-foot (SF). `auto` reads the chassis identity (accid such as `WF_TRON2A_xxx` / `SF_...`) that the robot pushes over `ws://10.192.1.2:5000`, or `robot.tron2.accid` if set. Per-type limits live in `navigation.ros2.profiles.{WF,SF}`: `max_linear_mps` (also caps web route speed), `max_angular_rps`, `max_reverse_mps`, `allow_lateral`, `base_yaw_offset_deg` (60 = LimX TRON2 value) and `stack_env` (extra launcher environment). SF values are conservative defaults.
+
+### Maps
+
+The project catalog is `config/nav_maps/<name>/`: `limx.yaml` + `limx.pgm` (web preview; routes in `config/drawn_routes` are keyed by map name) and `nav.yaml` (`localization_pcd` and tomogram paths).
+
+```bash
+./run.sh nav-map list
+./run.sh nav-map add <map> [--force]  # register a LimX navi.sh map
+./run.sh nav-map check <map>          # re-score preview/PCD alignment
+```
+
+`add` registers a map built with LimX `./navi.sh map/save/pct` (`fast_lio_<name>` files) and generates a preview PGM from the PCD.
+
+### Pause, stop and recovery boundaries
+
+- On detecting a ball: send zero velocity, pause SCAN (`/scan_planner/pause`), then hand the base to visual approach after the motion gate releases it. After grasp return, stop the visual velocity stream and continue on the original route segment.
+- A manual pause does not auto-resume; click “确认继续” to continue. Stop revokes route permission and requires re-confirmation. Software stop is cooperative; a running grasp may try safe arm/posture recovery and is not equivalent to the hardware emergency stop.
+- With the shipped `navigation.ros2.browser_heartbeat_required: false`, closing, refreshing or losing the browser heartbeat **does not end a healthy started task**; the local supervisor keeps checking and renewing its lease. The 2-second browser lease only governs control ownership. After an old page is disconnected for more than two seconds, a new page may click “取得控制权”; the old token is invalidated without clearing the route/count. A READY task never auto-starts, and a manual pause never auto-resumes on reconnect. Setting this to true (also the default when omitted) restores browser-timeout termination.
+- SDK disconnect, stack/bridge exit, expired pose, missing camera frames, posture-recovery failure, phase timeout or task-lease loss still stop the task. It does not continue from old images or velocity and does not recover automatically from a fault. **Closing the web page is not a stop command**: use Stop normally and the hardware emergency stop when needed.
+- Other independent teleoperation/navigation/SDK clients must be isolated or handled by verified hardware arbitration. Software zero velocity is not a substitute for hardware braking, command timeout and emergency-stop acceptance. Navigation and supervision settings are in `navigation.ros2` in [config/default.yaml](config/default.yaml).
+
+```bash
+# Read-only JSON diagnostics: workspace problems, navigation processes, maps. Sends no commands.
+./run.sh route-status
+./run.sh route-status --seconds 3   # also listen to live topics for 3 seconds
+
+# Offline web page: maps, drawing and saved drafts; starts no ROS 2, camera or actuators.
+./run.sh route --offline
+```
+
+After every Python restart, refresh the page and click “取得控制权” again; the old page token does not belong to the new process. If only the browser is refreshed and the current page policy is false, wait for the old page's control lease to expire before reacquiring control; the task keeps running. A page without control cannot modify the task and cannot request motion permission.
+
+Only one localization chain may publish `/pose_stamped`: do not start another LiDAR driver/localization service or LimX `navi.sh` session alongside the web app. Use `route-status` to check for leftover navigation processes.
+
+**Real motion is not authorized by default:** `--allow-motion`, per-task web confirmation, a single `/sdk_cmd_vel` consumer and fresh pose/lease are all required. Missing any one prevents startup. Route-page dry-run uses real localization, not simulated robot motion. Browser checks do not prove real tracking, pickup recovery, hardware stopping or full-system CPU; those still require on-site validation.
+
+---
+
+## 8. Layout
 
 ```
 config/default.yaml      all parameters (single source of truth)
@@ -790,7 +655,7 @@ run.sh                   launcher
 
 ---
 
-## 8. Troubleshooting
+## 9. Troubleshooting
 
 | Symptom | Fix |
 |---------|-----|
@@ -805,7 +670,7 @@ run.sh                   launcher
 
 ---
 
-## 9. License and third-party notices
+## 10. License and third-party notices
 
 Except for the third-party components and assets identified in [NOTICE](NOTICE),
 the original source code and documentation in this project are licensed under the
@@ -830,5 +695,5 @@ https://www.ultralytics.com/license.
 - **Bugs, feature requests and questions**: [open an issue](https://github.com/limxdynamics/tron2_visual_grasp/issues); please include the commit you are on, your robot model and firmware, and the relevant log output.
 - **Security issues**: do not open a public issue; follow the [LimX Dynamics security policy](https://github.com/limxdynamics/.github/blob/main/SECURITY.md).
 - **Contributions**: start with the [local contributing guide](CONTRIBUTING.md) for this repository's setup, tests and pull-request workflow, and see the [organization-wide guide](https://github.com/limxdynamics/.github/blob/main/CONTRIBUTING.md) as well; for anything beyond a small fix, please open an issue first.
-- **Tests and CI**: the hardware-free checks listed under Installation and the Ruff correctness check run in GitHub Actions on every push and pull request. For motion changes, also check `./run.sh dry-run` and `./run.sh detect` on the robot.
+- **Tests and CI**: the hardware-free checks listed under Installation and the Ruff correctness check run in GitHub Actions on every push and pull request. Motion changes also require a low-speed real-robot test in a cleared area, with the emergency stop ready and an operator present, and a record of the robot model, controller firmware/protocol, commit and result. `dry-run` and `detect` check perception only and are not motion validation.
 - **Community and partnership**: join the [WeChat developer community](https://github.com/limxdynamics/limxdynamics/blob/main/doc/wechat_qr.png) or contact [opensource@limxdynamics.com](mailto:opensource@limxdynamics.com).

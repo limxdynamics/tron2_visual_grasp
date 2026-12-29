@@ -34,10 +34,14 @@ add a repository-wide reformat to an unrelated change. Tests use `unittest` and
 must be deterministic, fast, and hardware/network-free. Prefer assertions on
 behavior, error types or stable substrings rather than exact diagnostic text.
 
-Motion or hardware changes need extra care. In addition to the offline suite,
-run `./run.sh dry-run` and `./run.sh detect` on the robot where applicable, and
-describe what was tested in the pull request. Never test a new motion command
-or protocol assumption with an unattended robot.
+Motion or hardware changes need extra care. The offline suite, `./run.sh
+dry-run` and `./run.sh detect` check perception or arithmetic only; none of
+them validates a motion command. Validate every affected motion in a cleared
+area, at low speed, with the emergency stop ready and an operator present.
+Record the robot model, controller firmware/protocol, commit, settings changed
+and observed result in the pull request. Never test a new motion command or
+protocol assumption with an unattended robot. If you cannot perform the
+real-robot validation, say so explicitly rather than implying it passed.
 
 ## Pull requests
 
